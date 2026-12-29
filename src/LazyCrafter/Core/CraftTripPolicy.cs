@@ -15,7 +15,19 @@ public static class CraftTripPolicy
     /// <summary>Wait after arriving, so the first craft does not meet a character that cannot act yet.</summary>
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(3);
 
-    public enum Step { CraftHere, Teleport, Wait, GiveUp }
+    public enum Step
+    {
+        CraftHere,
+        Teleport,
+        Wait,
+        GiveUp,
+
+        /// <summary>The next craft lacks materials, so it cannot start anywhere: no teleport for it. A later one may still travel.</summary>
+        NothingToCraft,
+
+        /// <summary>A window stayed open for <see cref="ClientWaitPolicy.WaitCap"/>: stop the run, as the craft gate does.</summary>
+        TimedOut,
+    }
 
     public readonly record struct City(uint AetheryteId, uint TerritoryId, uint GilCost);
 
@@ -36,19 +48,23 @@ public static class CraftTripPolicy
     /// <param name="zoning">A zone change is in progress.</param>
     /// <param name="pending">
     /// A cast is running or a window waits for an answer, such as the game asking whether to use an aetheryte ticket.
-    /// The answer is the player's and can take any time, so this is neither a failed try nor a moment to craft.
+    /// The answer is the player's, so this is neither a failed try nor a moment to craft.
     /// </param>
     /// <param name="travelled">A cast or zone change was seen since the wave began, whoever started it.</param>
     /// <param name="tries">Teleports asked for so far, refused ones included.</param>
     /// <param name="sinceTry">Time since the last of them, or since <paramref name="pending"/> last held.</param>
     /// <param name="sinceArrival">Time since the character was first seen outside the field.</param>
-    public static Step Next(bool inField, bool zoning, bool pending, bool travelled, int tries, TimeSpan sinceTry, TimeSpan sinceArrival)
+    /// <param name="blockedFor">How long a window has been open in the field without a break; zero without one.</param>
+    /// <param name="materialsReady">Whether the bags hold what the next craft needs. Asked only when a teleport is due.</param>
+    public static Step Next(bool inField, bool zoning, bool pending, bool travelled, int tries, TimeSpan sinceTry, TimeSpan sinceArrival,
+        TimeSpan blockedFor, Func<bool> materialsReady)
     {
         if (zoning) return Step.Wait;
         if (!inField) return travelled && sinceArrival < Settle ? Step.Wait : Step.CraftHere;
+        if (ClientWaitPolicy.TimedOut(blockedFor)) return Step.TimedOut;
         if (pending) return Step.Wait;
-        if (tries == 0) return Step.Teleport;
-        if (sinceTry < RetryAfter) return Step.Wait;
-        return tries >= MaxTries ? Step.GiveUp : Step.Teleport;
+        if (tries > 0 && sinceTry < RetryAfter) return Step.Wait;
+        if (tries >= MaxTries) return Step.GiveUp;
+        return materialsReady() ? Step.Teleport : Step.NothingToCraft;
     }
 }

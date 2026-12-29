@@ -1729,7 +1729,17 @@ public sealed class DispatchService : IDisposable
                     if (Artisan.IsBusy() == true) { SetStatus("waiting for Artisan to go idle"); if (_phaseClock.ElapsedMilliseconds > 120_000) Finish(Phase.Failed, "Artisan stayed busy for 2 minutes"); break; }
 
                     // Cart runs only: a single Craft button is a request to craft here and now.
-                    if (_loop is not null && _plugin.Config.CraftInNearestCity && _craftTrip.Hold()) { SetStatus("travelling to a city to craft"); break; }
+                    if (_loop is not null && _plugin.Config.CraftInNearestCity && _craftTrip.Hold(NextCraftHasMaterials))
+                    {
+                        if (_craftTrip.TimedOut)
+                        {
+                            Say(ClientWaitPolicy.TimeoutLine(_craftTrip.WaitingOn, ClientWaitPolicy.WaitCap), error: true);
+                            FinishBlocked(ClientWaitPolicy.TimeoutReason(_craftTrip.WaitingOn, ClientWaitPolicy.WaitCap), _plan);
+                        }
+                        else
+                            SetStatus(_craftTrip.WaitingOn is { } window ? ClientWaitPolicy.WaitStatus(window, _craftTrip.WaitingFor) : "travelling to a city to craft");
+                        break;
+                    }
 
                     // Card t_ee6f7bf5 (the wait-and-resume decision): never hand Artisan a craft while a window
                     // owns the client's input. Artisan.Craft() is fire-and-forget - the game's "Unable to execute
@@ -2215,6 +2225,14 @@ public sealed class DispatchService : IDisposable
     /// <summary>Blocker text with raw <c>#itemId</c> references swapped for item names.</summary>
     private string Readable(string reason) =>
         System.Text.RegularExpressions.Regex.Replace(reason, "#(\\d+)", m => Name(uint.Parse(m.Groups[1].Value)));
+
+    /// <summary>The same bag check the craft gate makes right before Artisan is asked, for the craft at the head of the queue.</summary>
+    private bool NextCraftHasMaterials()
+    {
+        _plugin.Inventory.DropMemo();
+        return _crafts.TryPeek(out var next)
+            && (_graph?.Row(next.RecipeId) is not { } row || DispatchPlan.BagsShortfall(row, next.Crafts, _plugin.Inventory).Count == 0);
+    }
 
     private bool Poll(int everyMs)
     {

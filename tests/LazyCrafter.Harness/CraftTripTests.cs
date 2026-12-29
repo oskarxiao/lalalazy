@@ -32,8 +32,24 @@ internal static class CraftTripTests
             Go(inField: true, tries: 1, sinceTry: 15) == Step.Teleport
             && Go(inField: true, tries: MaxTries, sinceTry: 5) == Step.Wait
             && Go(inField: true, tries: MaxTries, sinceTry: 15) == Step.GiveUp),
+        ("window left open in the field -> wait up to the craft gate's cap, then stop the run", () =>
+            Go(inField: true, pending: true, tries: 1, blockedFor: 299) == Step.Wait
+            && Go(inField: true, pending: true, tries: 1, blockedFor: 300) == Step.TimedOut
+            && Go(inField: true, pending: true, blockedFor: 300) == Step.TimedOut),
+        ("materials missing from the bags -> no teleport, first try or retry", () =>
+            Go(inField: true, materials: false) == Step.NothingToCraft
+            && Go(inField: true, tries: 1, sinceTry: 15, materials: false) == Step.NothingToCraft),
+        ("the bags are read only when a teleport is due, never while zoning or waiting", () =>
+        {
+            var reads = 0;
+            Step At(bool zoning, bool pending, int tries) => Next(true, zoning, pending, false, tries, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, () => { reads++; return true; });
+            return At(true, false, 0) == Step.Wait && At(false, true, 0) == Step.Wait && At(false, false, 1) == Step.Wait && reads == 0
+                && At(false, false, 0) == Step.Teleport && reads == 1;
+        }),
     };
 
-    private static Step Go(bool inField, bool zoning = false, bool pending = false, bool travelled = false, int tries = 0, int sinceTry = 0, int sinceArrival = 0) =>
-        Next(inField, zoning, pending, travelled, tries, TimeSpan.FromSeconds(sinceTry), TimeSpan.FromSeconds(sinceArrival));
+    private static Step Go(bool inField, bool zoning = false, bool pending = false, bool travelled = false, int tries = 0, int sinceTry = 0, int sinceArrival = 0,
+        int blockedFor = 0, bool materials = true) =>
+        Next(inField, zoning, pending, travelled, tries, TimeSpan.FromSeconds(sinceTry), TimeSpan.FromSeconds(sinceArrival),
+            TimeSpan.FromSeconds(blockedFor), () => materials);
 }

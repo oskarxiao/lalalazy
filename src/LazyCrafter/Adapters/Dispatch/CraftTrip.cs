@@ -20,6 +20,16 @@ public sealed class CraftTrip(LifestreamDispatch lifestream, IAetheryteList aeth
     private bool _travelled;
     private bool _promptSaid;
     private bool _over;
+    private DateTime? _blockedSince;
+
+    /// <summary>The window in the field the trip is waiting for, or <c>null</c>.</summary>
+    public string? WaitingOn { get; private set; }
+
+    /// <summary>How long <see cref="WaitingOn"/> has held the trip.</summary>
+    public TimeSpan WaitingFor { get; private set; }
+
+    /// <summary><see cref="Hold"/> gave up waiting for <see cref="WaitingOn"/>; the caller stops the run.</summary>
+    public bool TimedOut { get; private set; }
 
     /// <summary>A new wave may have led back into the field, so it gets its own trip.</summary>
     public void Reset()
@@ -29,10 +39,15 @@ public sealed class CraftTrip(LifestreamDispatch lifestream, IAetheryteList aeth
         _travelled = false;
         _promptSaid = false;
         _over = false;
+        _blockedSince = null;
+        WaitingOn = null;
+        WaitingFor = TimeSpan.Zero;
+        TimedOut = false;
     }
 
-    /// <summary><c>true</c> while crafting has to wait for the trip.</summary>
-    public bool Hold()
+    /// <summary><c>true</c> while crafting has to wait for the trip, or has to stop because of <see cref="TimedOut"/>.</summary>
+    /// <param name="materialsReady">Whether the bags hold what the next craft needs; without that no teleport is paid for.</param>
+    public bool Hold(Func<bool> materialsReady)
     {
         if (_over) return false;
         var now = DateTime.UtcNow;
@@ -45,18 +60,27 @@ public sealed class CraftTrip(LifestreamDispatch lifestream, IAetheryteList aeth
         var pending = casting || blockedBy is not null;
         if (pending) _lastTry = now;   // the retry clock starts when the prompt is answered or the cast ends
         if (inField && casting || zoning) _travelled = true;
+        _blockedSince = blockedBy is null ? null : _blockedSince ?? now;
+        WaitingOn = blockedBy;
+        WaitingFor = now - (_blockedSince ?? now);
         if (blockedBy is not null && !_promptSaid)
         {
             _promptSaid = true;
             say($"waiting to travel - {blockedBy} is open. Answer or close it to continue.");
         }
 
-        switch (CraftTripPolicy.Next(inField, zoning, pending, _travelled, _tries, now - _lastTry, now - (_arrivedAt ?? now)))
+        switch (CraftTripPolicy.Next(inField, zoning, pending, _travelled, _tries, now - _lastTry,
+                    now - (_arrivedAt ?? now), WaitingFor, materialsReady))
         {
             case CraftTripPolicy.Step.Wait:
                 return true;
             case CraftTripPolicy.Step.Teleport:
                 return Teleport(now);
+            case CraftTripPolicy.Step.NothingToCraft:
+                return false;   // not over: a later craft in the queue may have its materials
+            case CraftTripPolicy.Step.TimedOut:
+                TimedOut = true;
+                return true;
             case CraftTripPolicy.Step.GiveUp:
                 say("could not reach a city - crafting here instead.");
                 break;
