@@ -1,4 +1,19 @@
-﻿## v0.1.7.19 (2026-12-29) [testing]
+﻿## v0.1.7.22 (2026-12-29) [testing]
+### Fixed
+- Finished collectable crafts are now counted, so a cart no longer gathers and crafts the same collectables again.
+- Gathering now collects the full missing amount when some of the material is already in the inventory.
+### Changed
+- Monster-drop hunts now size each batch by the drop rate seen so far, so uncommon drops are given up on less often. Hunts for very rare drops run longer before they end.
+### Notes
+- Testing channel only; the production channel is unchanged.
+
+## v0.1.7.21 (2026-12-29) [testing]
+- Fixed: Installed Plugins testing opt-in now works (packaged manifest carries RepoUrl).
+
+## v0.1.7.20 (2026-12-29)
+- Fixed: Installed Plugins testing opt-in now works (packaged manifest carries RepoUrl).
+
+## v0.1.7.19 (2026-12-29) [testing]
 ### Fixed
 - Fetching materials from retainers works again with Artisan 5.0.5 (updated for Artisan's moved retainer class and task-queue layout). Artisan 5.0.5 or newer is now required for retainer fetching.
 - Fixed a null-reference error that could stop Dispatch from starting after viewing a recipe with sub-crafts.
