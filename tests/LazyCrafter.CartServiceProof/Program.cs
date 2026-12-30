@@ -278,6 +278,12 @@ internal static class Program
         hold.Release(100);
         SpinWait.SpinUntil(() => svc8.Scan is null && !svc8.Busy, 20_000);
         Check(svc8.View.Rows.Count == 120 && svc8.Scan is null, "the finished scan lists every match", $"{svc8.View.Rows.Count} rows");
+        var twin = svc8.View.Rows[0];
+        var both = svc8.Snapshot with { Rows = [.. svc8.Snapshot.Rows, twin with { RecipeId = 1, JobId = 11, Job = "ARM", Level = twin.Level - 5 }] };
+        CatalogView With(CatalogTab tab) => ViewBuilder.Build(both, Under() with { Tab = tab }, plugin8.GameData!, new RecipeGraph(plugin8.GameData!), new UniversalisClient(plugin8));
+        Check(With(CatalogTab.Undersupplied) is { Rows.Count: 120, SharedResults.Count: 0 } one && one.Rows.Single(r => r.ResultItemId == twin.ResultItemId).Job == "ARM",
+            "a best seller two jobs can craft is one row, for the job with more levels to spare");
+        Check(With(CatalogTab.All) is { SharedResults.Count: 1 } all && all.Rows.Count(r => r.ResultItemId == twin.ResultItemId) == 2, "the full list keeps both recipes and marks them for their job name");
         Check(plugin8.Prices.Primes.Count(n => n > 1) == 3, "an item the market does not know is not asked for again", $"steps {string.Join(",", plugin8.Prices.Primes)}");
         svc8.Dispose();
 

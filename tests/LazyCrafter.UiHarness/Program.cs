@@ -346,7 +346,10 @@ internal static class Program
             true, degraded, degraded ? 0 : 3, all.Count(r => r.Nq is not null), new DateTime(2026, 11, 15, 14, 2, 9, DateTimeKind.Local), TimeSpan.FromMilliseconds(412));
         var request = new ViewRequest(tab, 0, false, 0, false, "", ViewRequest.DefaultSort(tab), ViewRequest.DefaultDescending(tab), 3, 7, true);
         x.P.Catalog.Snapshot = snapshot;
-        x.P.Catalog.View = new CatalogView(request, snapshot.Generation, ordered, under);
+        x.P.Catalog.View = new CatalogView(request, snapshot.Generation, ordered, under)
+        {
+            SharedResults = ordered.GroupBy(r => r.ResultItemId).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(),
+        };
         x.P.Catalog.Status = $"{ordered.Count} recipes · priced {snapshot.PricedRows} of {all.Count} · computed in 412 ms";
         x.P.Catalog.Busy = false;
     }

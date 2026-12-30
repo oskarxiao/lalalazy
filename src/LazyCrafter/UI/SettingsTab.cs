@@ -110,7 +110,7 @@ public sealed class SettingsTab
             }
         }
         CrafterChrome.EndCombo(open);
-        CrafterChrome.Paragraph("Cheapest listing can overstate thin markets; the /day velocity cap still limits the ranking.", gap: Theme.Unit * 3);
+        CrafterChrome.Paragraph("Cheapest listing: a listing above twice the average sale price is not believed; the average sale price is used instead.", gap: Theme.Unit * 3);
         Setting("Price at the home world only", () => cfg.PriceByWorld, value =>
         {
             cfg.PriceByWorld = value;

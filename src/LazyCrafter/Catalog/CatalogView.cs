@@ -6,7 +6,7 @@ namespace LazyCrafter.Catalog;
 /// <summary>All: every recipe. LogCompletion: not crafted yet. Undersupplied: shown as "Best sellers".</summary>
 public enum CatalogTab { All, LogCompletion, Undersupplied }
 
-public enum SortKey { Name, Job, Level, Craftable, MarginCash, MarginMarket, PerDay, Velocity, Saturation, Scrip, Desynth, Missing, CashCost, StockDays }
+public enum SortKey { Name, Level, MarginCash, MarginMarket, PerDay, Velocity, Saturation, Scrip, Desynth, CashCost, StockDays }
 
 /// <summary>How far the best-seller view is with quoting the market. <paramref name="Failed"/>: Universalis did not answer the last step.</summary>
 public sealed record MarketScan(int Done, int Total, bool Failed);
@@ -42,6 +42,9 @@ public sealed record ViewRequest(
 /// <summary>The rows for one <see cref="ViewRequest"/> against one snapshot generation. Immutable.</summary>
 public sealed record CatalogView(ViewRequest Request, int Generation, IReadOnlyList<CatalogRow> Rows, IReadOnlyDictionary<uint, UndersuppliedItem>? Undersupplied)
 {
+    /// <summary>Items listed more than once because several jobs craft them; only these rows name their job.</summary>
+    public IReadOnlySet<uint> SharedResults { get; init; } = new HashSet<uint>();
+
     public static readonly CatalogView Empty = new(
         new ViewRequest(CatalogTab.All, 0, false, 0, false, "", SortKey.Level, true, 3, 7, false), -1, Array.Empty<CatalogRow>(), null);
 }
@@ -79,9 +82,14 @@ public static class ViewBuilder
             rows = rows.Where(r => r.Name.Contains(s, StringComparison.OrdinalIgnoreCase));
         }
 
+        // A best seller is about the item: one row, for the job that is furthest past the recipe's level.
+        if (under is not null)
+            rows = rows.GroupBy(r => r.ResultItemId).Select(g => g.OrderByDescending(r => r.JobLevel - r.Level).ThenBy(r => r.RecipeId).First());
+
         var list = rows.ToList();
         Sort(list, req, under);
-        return new CatalogView(req, snap.Generation, list, under);
+        var shared = list.GroupBy(r => r.ResultItemId).Where(g => g.Skip(1).Any()).Select(g => g.Key).ToHashSet();
+        return new CatalogView(req, snap.Generation, list, under) { SharedResults = shared };
     }
 
     /// <summary>The recipe is one the character can craft now, or the request does not care.</summary>
@@ -106,9 +114,7 @@ public static class ViewBuilder
         Comparison<CatalogRow> cmp = req.Sort switch
         {
             SortKey.Name => (x, y) => CmpS(x.Name, y.Name),
-            SortKey.Job => (x, y) => { var c = CmpS(x.Job, y.Job); return c != 0 ? c : Cmp(x.Level, y.Level); },
             SortKey.Level => (x, y) => Cmp(x.Level, y.Level),
-            SortKey.Craftable => (x, y) => Cmp(x.HowMany, y.HowMany),
             SortKey.MarginCash => (x, y) => Cmp(x.Est(hq)?.MarginCash, y.Est(hq)?.MarginCash),
             SortKey.MarginMarket => (x, y) => Cmp(x.Est(hq)?.MarginMarket, y.Est(hq)?.MarginMarket),
             SortKey.PerDay => (x, y) => Cmp(PerDay(x, hq), PerDay(y, hq)),
@@ -116,7 +122,6 @@ public static class ViewBuilder
             SortKey.Saturation => (x, y) => Cmp(Sat(x, hq), Sat(y, hq)),
             SortKey.Scrip => (x, y) => Cmp(x.Scrip > 0 ? x.Scrip : null, y.Scrip > 0 ? y.Scrip : null),
             SortKey.Desynth => (x, y) => Cmp(x.Desynth, y.Desynth),
-            SortKey.Missing => (x, y) => Cmp(x.MissingCount, y.MissingCount),
             SortKey.CashCost => (x, y) => Cmp(CashCost(x, hq), CashCost(y, hq)),
             SortKey.StockDays => (x, y) => Cmp(under is not null ? Under(under, x)?.SaturationDays : null, under is not null ? Under(under, y)?.SaturationDays : null),
             _ => (x, y) => CmpS(x.Name, y.Name),

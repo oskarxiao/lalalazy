@@ -36,6 +36,13 @@ public sealed class ProfitModel
 
     public RevenueBasis Basis { get; init; } = RevenueBasis.MinListing;
 
+    /// <summary>
+    /// The cheapest listing stands in for the selling price only up to this many times what the item really sold for.
+    /// On one world a single seller can be the whole board: Natron, sold for about 1,000, was once listed only at
+    /// 100,000,000, and that became its revenue.
+    /// </summary>
+    public const double MaxListingOverSales = 2;
+
     /// <summary>Default sort: velocity-capped daily profit desc, then cash margin desc, then recipe id for stability.</summary>
     public static IEnumerable<ProfitEstimate> Rank(IEnumerable<ProfitEstimate> estimates) =>
         estimates.OrderByDescending(e => e.PerDay)
@@ -66,6 +73,9 @@ public sealed class ProfitModel
         long? marginCash = revenue is { } rc ? rc - tax - cash : null;
         long? marginMarket = revenue is { } rm ? rm - tax - market : null;
 
+        var listing = hq ? quote?.MinListingHq : quote?.MinListingNq;
+        var ignored = Basis == RevenueBasis.MinListing && listing is not null && listing != (hq ? unitHq : unitNq) ? listing : null;
+
         var howMany = _graph.HowMany(recipeId, inv);
         var velocity = quote is null ? 0 : SaneVelocity(hq ? quote.VelocityHq : quote.VelocityNq);
         var listings = quote?.ListingsCount ?? 0;
@@ -79,7 +89,7 @@ public sealed class ProfitModel
         return new ProfitEstimate(
             recipeId, node.ResultItemId, units, hq,
             revenueNq, revenueHq, cash, market, tax, marginCash, marginMarket,
-            howMany, velocity, listings, perDay, saturation, unpriced.ToArray());
+            howMany, velocity, listings, perDay, saturation, unpriced.ToArray()) { IgnoredListing = ignored };
     }
 
     /// <summary>
@@ -95,8 +105,12 @@ public sealed class ProfitModel
     {
         RevenueBasis.MedianListing => hq ? q.MedianHq : q.MedianNq,
         RevenueBasis.AvgSale => hq ? q.AvgSaleHq : q.AvgSaleNq,
-        _ => hq ? q.MinListingHq : q.MinListingNq,
+        _ => hq ? Believable(q.MinListingHq, q.AvgSaleHq) : Believable(q.MinListingNq, q.AvgSaleNq),
     };
+
+    /// <summary>The cheapest listing, or the average sale price when the listing is far above it.</summary>
+    private static long? Believable(long? listing, long? sold) =>
+        listing is { } l && sold is { } s && s > 0 && l > s * MaxListingOverSales ? s : listing;
 
     /// <summary>
     /// Cost-side unit price for a material: cheapest of market and gil vendor; <c>null</c> when neither exists.

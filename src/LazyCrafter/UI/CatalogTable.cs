@@ -16,9 +16,7 @@ public sealed class CatalogTable
     private enum Col
     {
         Item,
-        Job,
         Lvl,
-        Can,
         MarginCash,
         MarginMarket,
         PerDay,
@@ -26,22 +24,19 @@ public sealed class CatalogTable
         Sat,
         Scrip,
         Desynth,
-        Missing,
         Extra,
     }
 
     private sealed record ColumnSpec(Col Id, string Header, SortKey Key, string Sample, int Priority, bool Stretch = false, ImGuiTableColumnFlags Extra = 0)
     {
         /// <summary>Numeric columns draw right-aligned values, so their header is right-aligned too.</summary>
-        public bool Right => Id is not (Col.Item or Col.Job or Col.Missing);
+        public bool Right => Id is not Col.Item;
     }
 
     private static readonly ColumnSpec[] Columns =
     [
         new(Col.Item, "Item", SortKey.Name, "", 0, true),
-        new(Col.Job, "Job", SortKey.Job, "BSM", 1),
         new(Col.Lvl, "Lvl", SortKey.Level, "100", 2),
-        new(Col.Can, "Can", SortKey.Craftable, "999", 3),
         new(Col.MarginCash, "Margin", SortKey.MarginCash, "<-88,888", 2),
         new(Col.MarginMarket, "Mkt margin", SortKey.MarginMarket, "<-88,888", 6),
         new(Col.PerDay, "/day", SortKey.PerDay, "888,888", 1, false, ImGuiTableColumnFlags.PreferSortDescending),
@@ -49,7 +44,6 @@ public sealed class CatalogTable
         new(Col.Sat, "Sat", SortKey.Saturation, "18.8", 8),
         new(Col.Scrip, "Scrip", SortKey.Scrip, "888", 10),
         new(Col.Desynth, "Desynth", SortKey.Desynth, "~88,888", 9),
-        new(Col.Missing, "Missing", SortKey.Missing, "", 11, true),
     ];
 
     public CatalogTable(Plugin plugin) => _plugin = plugin;
@@ -113,14 +107,14 @@ public sealed class CatalogTable
             else
                 height = MathF.Min(rowsHeight, 440);
 
-            // The table keeps its id and its full column set (so saved column settings survive) and the built-in header
+            // Saved column settings go by table id and column index: change the id when the column set changes. Built-in header
             // behaviour: sorting, resizing, reordering and the right-click menu that shows and hides columns.
             var flags = ImGuiTableFlags.Sortable | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY
                       | ImGuiTableFlags.Resizable | ImGuiTableFlags.Reorderable | ImGuiTableFlags.Hideable
                       | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp;
             // Resizable columns draw a divider between every column; keep those quieter than the row rules.
             ImGui.PushStyleColor(ImGuiCol.TableBorderLight, Theme.SurfaceBorder with { W = 0.4f });
-            if (!ImGui.BeginTable($"##crafter_catalog_{tab}", specs.Count, flags, new Vector2(tableWidth, height)))
+            if (!ImGui.BeginTable($"##crafter_catalog_v2_{tab}", specs.Count, flags, new Vector2(tableWidth, height)))
             {
                 ImGui.PopStyleColor();
                 return;
@@ -258,18 +252,20 @@ public sealed class CatalogTable
         ImGui.TableNextColumn();
         if (row.AboveLevel)
             ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextSecondary);
-        var label = CrafterChrome.Fit(row.Name, ImGui.GetContentRegionAvail().X - 4);
+        var label = CrafterChrome.Fit(view.SharedResults.Contains(row.ResultItemId) ? $"{row.Name} ({row.Job})" : row.Name, ImGui.GetContentRegionAvail().X - 4);
         if (ImGui.Selectable(label + "##select", isSelected, ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowItemOverlap))
             selected = row.RecipeId;
         if (row.AboveLevel)
             ImGui.PopStyleColor();
         if (ImGui.IsItemHovered())
         {
-            var tooltip = $"{row.Name} (item {row.ResultItemId}, recipe {row.RecipeId})";
+            var tooltip = $"{row.Name} · {row.Job} {row.Level}";
             if (!row.Marketable)
                 tooltip += "\nUntradeable";
             if (row.AboveLevel)
                 tooltip += $"\nNeeds {row.Job} {row.Level} (current: {row.JobLevel})";
+            if (estimate is { IgnoredListing: { } listed })
+                tooltip += $"\nThe cheapest listing asks {Fmt.Gil(listed)} gil, far above what it sells for; margins use the average sale price";
             if (estimate is { CostComplete: false })
                 tooltip += "\nSome materials are unpriced; costs are a lower bound";
             if (row.MissingSummary.Length > 0)
@@ -317,17 +313,8 @@ public sealed class CatalogTable
                     break;
             }
         }
-        if (Next(Col.Job))
-            ImGui.TextUnformatted(row.Job);
         if (Next(Col.Lvl))
             RightText(row.Level.ToString());
-        if (Next(Col.Can))
-        {
-            if (row.HowMany > 0)
-                RightText(row.HowMany.ToString(), Copy.MarkColor(UiState.Ready));
-            else
-                RightText("-", Theme.TextSecondary);
-        }
         if (Next(Col.MarginCash))
             Gil(estimate?.MarginCash, estimate);
         if (Next(Col.MarginMarket))
@@ -371,8 +358,6 @@ public sealed class CatalogTable
                 RightText("-", Theme.TextSecondary);
             }
         }
-        if (Next(Col.Missing))
-            ImGui.TextUnformatted(CrafterChrome.Fit(row.MissingSummary, ImGui.GetContentRegionAvail().X));
     }
 
     private static void Gil(long? value, ProfitEstimate? estimate)

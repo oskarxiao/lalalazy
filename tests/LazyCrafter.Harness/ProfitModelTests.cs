@@ -75,6 +75,23 @@ internal static class ProfitModelTests
                 && M(basis: RevenueBasis.MedianListing).Evaluate(World.SwordRecipe, inv, prices, 0)!.RevenueNq == 12_000
                 && M(basis: RevenueBasis.AvgSale).Evaluate(World.SwordRecipe, inv, prices, 0)!.RevenueNq == 9_000;
         }),
+        ("a joke listing is not revenue: above twice the average sale, the sale price counts", () =>
+        {
+            var inv = new FakeInventory().Set(World.Ingot, 2).Set(World.Leather, 1);
+            ProfitEstimate E(long listing, long sold, RevenueBasis basis = RevenueBasis.MinListing) =>
+                M(basis: basis).Evaluate(World.SwordRecipe, inv, new FakePrices().Set(Q(World.Sword, listing, avgNq: sold)), 0)!;
+            return E(100_000_000, 958) is { RevenueNq: 958, IgnoredListing: 100_000_000 }
+                && E(2_000, 1_000) is { RevenueNq: 2_000, IgnoredListing: null }      // twice is still believed
+                && E(500, 1_000) is { RevenueNq: 500, IgnoredListing: null }          // below the average is the price to beat
+                && E(100_000_000, 958, RevenueBasis.AvgSale) is { RevenueNq: 958, IgnoredListing: null };
+        }),
+        ("a joke listing: each quality is judged by its own sales, and stands when nothing ever sold", () =>
+        {
+            var inv = new FakeInventory().Set(World.Ingot, 2).Set(World.Leather, 1);
+            var quote = new PriceQuote(World.Sword, 100_000_000, 4_000, null, null, null, 3_000, 1, 1, 9, null);
+            var e = M().Evaluate(World.SwordRecipe, inv, new FakePrices().Set(quote), 0, hq: true)!;
+            return e is { RevenueNq: 100_000_000, RevenueHq: 4_000, IgnoredListing: null };
+        }),
         ("ACCEPTANCE: velocity cap - a 40k-margin / 0.1-velocity item ranks BELOW a 2k-margin / 30-velocity item", () =>
         {
             // Trophy (Coal + Hide) and Ornament (RareOre + Coal), all materials on hand, no tax -> margin = price.

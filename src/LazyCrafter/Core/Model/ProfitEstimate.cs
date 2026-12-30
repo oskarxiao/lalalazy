@@ -50,6 +50,8 @@ public sealed record ProfitEstimate(
     /// <summary>Materials that had no price and no on-hand cover, so the cost columns are lower bounds.</summary>
     IReadOnlyList<uint> UnpricedItems)
 {
+    /// <summary>The cheapest listing when it was too far above the real sales to believe (<see cref="ProfitModel.MaxListingOverSales"/>); revenue then uses the average sale price.</summary>
+    public long? IgnoredListing { get; init; }
     public bool RevenueKnown => (Hq ? RevenueHq : RevenueNq) is not null;
     public bool CostComplete => UnpricedItems.Count == 0;
     /// <summary>Cash margin per single unit of the result (the number the velocity cap multiplies).</summary>
