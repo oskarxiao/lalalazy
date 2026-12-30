@@ -35,7 +35,7 @@ public sealed class MainWindow : Window
     [
         new("catalog.all", "All recipes", "Every recipe the character can craft. Search by name, or sort by a column.", "all recipes search craft item", Section.Catalog, CatalogTab.All),
         new("catalog.log", "Not crafted yet", "Recipes the crafting log does not show as crafted, cheapest materials first.", "log completion first craft missing not crafted", Section.Catalog, CatalogTab.LogCompletion),
-        new("catalog.under", "Best sellers", "Craftable items that sell every day and whose stock on the market runs out soon.", "best sellers undersupplied sell stock velocity market profit", Section.Catalog, CatalogTab.Undersupplied),
+        new("catalog.under", "Best sellers", "Craftable items that sell every day at a profit and whose stock on the market runs out soon.", "best sellers undersupplied sell stock velocity market profit", Section.Catalog, CatalogTab.Undersupplied),
         new("cart", "Cart & materials", "Adjust craft counts, inspect the shared missing-material ledger, and dispatch the plan.", "cart materials missing dispatch teamcraft", Section.Cart, CatalogTab.All),
         new("run", "Current run", "Watch each dispatch step, resolve blocked shopping, resume, or copy the full report.", "run dispatch steps blocked resume report stop", Section.Run, CatalogTab.All),
         new("settings", "Settings", "Inventory sources, prices, catalog thresholds, dispatch behavior and integrations.", "settings inventory prices sources knightshopper artisan lifestream retainers", Section.Settings, CatalogTab.All),
@@ -197,7 +197,7 @@ public sealed class MainWindow : Window
     private void PushRequest(CatalogService svc)
     {
         svc.Request(new ViewRequest(_tab, _jobFilter, _hqOnly, _minVelocity, _hideUntradeable, _search, _sort, _descending,
-            _plugin.Config.UndersuppliedMinVelocity, _plugin.Config.UndersuppliedMaxStockDays, _plugin.Config.ShowAboveLevel));
+            _plugin.Config.UndersuppliedMinVelocity, _plugin.Config.UndersuppliedMaxStockDays, _plugin.Config.ShowAboveLevel, _plugin.Config.HideLossMakers));
     }
 
     private void OnTabChanged(CatalogTab tab)
@@ -602,7 +602,7 @@ public sealed class MainWindow : Window
             if (_selectedRecipe != 0 && snap.ByRecipe.TryGetValue(_selectedRecipe, out var row))
             {
                 svc.Pin(_selectedRecipe);
-                _tree.Draw(row, snap, view, _hqOnly);
+                _tree.Draw(row, snap, view, _hqOnly || view.IsHq(row));
             }
             else
             {
@@ -616,7 +616,7 @@ public sealed class MainWindow : Window
 
         if (width < 860)
         {
-            ApplySort(_table.Draw(view, snap, _tab, _hqOnly, ref _selectedRecipe, _sort, _descending, 0));
+            ApplySort(_table.Draw(view, snap, _tab, ref _selectedRecipe, _sort, _descending, 0));
             Details(0);
             return;
         }
@@ -627,7 +627,7 @@ public sealed class MainWindow : Window
         var railWidth = Math.Clamp(width * 0.28f, 300, 360);
         var mainWidth = width - CrafterChrome.Gap - railWidth;
         CrafterChrome.PushRight(origin.X + mainWidth);
-        ApplySort(_table.Draw(view, snap, _tab, _hqOnly, ref _selectedRecipe, _sort, _descending, height - TrailingGap));
+        ApplySort(_table.Draw(view, snap, _tab, ref _selectedRecipe, _sort, _descending, height - TrailingGap));
         CrafterChrome.PopRight();
 
         var railOrigin = origin + new Vector2(mainWidth + CrafterChrome.Gap, 0);

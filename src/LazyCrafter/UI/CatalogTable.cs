@@ -58,7 +58,7 @@ public sealed class CatalogTable
     ///     Draws visible rows and returns any sort change requested through the column headers. A cardHeight above 0 makes
     ///     the card exactly that tall (the table scrolls inside it); 0 sizes it to its rows, with a cap.
     /// </summary>
-    public (SortKey Sort, bool Descending) Draw(CatalogView view, CatalogSnapshot snap, CatalogTab tab, bool hq, ref uint selected, SortKey sort, bool descending, float cardHeight)
+    public (SortKey Sort, bool Descending) Draw(CatalogView view, CatalogSnapshot snap, CatalogTab tab, ref uint selected, SortKey sort, bool descending, float cardHeight)
     {
         var rows = view.Rows;
         var selectedRecipe = selected;
@@ -172,7 +172,7 @@ public sealed class CatalogTable
                     var row = rows[i];
                     ImGui.TableNextRow();
                     ImGui.PushID((int)row.RecipeId);
-                    DrawRow(row, view, hq, tab, ref selectedRecipe);
+                    DrawRow(row, view, tab, ref selectedRecipe);
                     ImGui.PopID();
                 }
             }
@@ -257,9 +257,9 @@ public sealed class CatalogTable
         ImGuiP.TableSetColumnWidth(0, MathF.Max(MinItemWidth, table.Columns.Data->WidthGiven + free));
     }
 
-    private void DrawRow(CatalogRow row, CatalogView view, bool hq, CatalogTab tab, ref uint selected)
+    private void DrawRow(CatalogRow row, CatalogView view, CatalogTab tab, ref uint selected)
     {
-        var estimate = row.Est(hq);
+        var estimate = view.Est(row);
         var isSelected = selected == row.RecipeId;
 
         bool Next(Col col)
@@ -275,7 +275,9 @@ public sealed class CatalogTable
         ImGui.TableNextColumn();
         if (row.AboveLevel)
             ImGui.PushStyleColor(ImGuiCol.Text, Theme.TextSecondary);
-        var label = CrafterChrome.Fit(view.SharedResults.Contains(row.ResultItemId) ? $"{row.Name} ({row.Job})" : row.Name, ImGui.GetContentRegionAvail().X - 4);
+        // The HQ mark only says something where the rows are mixed.
+        var suffix = (view.SharedResults.Contains(row.ResultItemId) ? $" ({row.Job})" : "") + (view.BetterHq.Contains(row.RecipeId) ? " [HQ]" : "");
+        var label = CrafterChrome.Fit(row.Name, ImGui.GetContentRegionAvail().X - 4 - (suffix.Length > 0 ? CrafterChrome.TextWidth(suffix) : 0)) + suffix;
         if (ImGui.Selectable(label + "##select", isSelected, ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowItemOverlap))
             selected = row.RecipeId;
         if (row.AboveLevel)
@@ -283,6 +285,8 @@ public sealed class CatalogTable
         if (ImGui.IsItemHovered())
         {
             var tooltip = $"{row.Name} · {row.Job} {row.Level}";
+            if (view.BetterHq.Contains(row.RecipeId))
+                tooltip += "\nHQ earns more than NQ; the numbers are for HQ";
             if (!row.Marketable)
                 tooltip += "\nUntradeable";
             if (row.AboveLevel)

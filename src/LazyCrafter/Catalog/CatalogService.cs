@@ -680,12 +680,7 @@ public sealed class CatalogService : IDisposable
         var gd = _plugin.GameData;
         if (gd is null) return null;
         long? best = null;
-        var q = _plugin.Prices.Get(itemId);
-        if (q is not null)
-        {
-            var p = q.MinListingNq ?? q.AvgSaleNq ?? q.MedianNq ?? q.MinListingHq ?? q.AvgSaleHq ?? q.MedianHq;
-            if (p is { } mp && mp > 0) best = mp;
-        }
+        if (_plugin.Prices.Get(itemId) is { } q && ProfitModel.BuyPrice(q) is { } p && p > 0) best = p;
         if (gd.IsGilVendor(itemId, out var gil) && gil > 0 && (best is null || gil < best)) best = gil;
         return best;
     }

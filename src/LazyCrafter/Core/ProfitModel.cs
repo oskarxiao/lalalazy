@@ -107,6 +107,11 @@ public sealed class ProfitModel
         _ => hq ? Believable(q.MinListingHq, q.AvgSaleHq) : Believable(q.MinListingNq, q.AvgSaleNq),
     };
 
+    /// <summary>What one unit of a material costs on the market; see <see cref="UnitCost"/>.</summary>
+    public static long? BuyPrice(PriceQuote q) =>
+        Believable(q.MinListingNq, q.AvgSaleNq) ?? q.AvgSaleNq ?? q.MedianNq
+        ?? Believable(q.MinListingHq, q.AvgSaleHq) ?? q.AvgSaleHq ?? q.MedianHq;
+
     /// <summary>The cheapest listing, or the average sale price when the listing is far above it.</summary>
     private static long? Believable(long? listing, long? sold) =>
         listing is { } l && sold is { } s && s > 0 && l > s * MaxListingOverSales ? s : listing;
@@ -117,18 +122,15 @@ public sealed class ProfitModel
     /// price at all it falls back to the same HQ columns - an HQ unit satisfies an NQ ingredient slot, and many
     /// crafted intermediates and fish are only ever listed HQ. The fallback is strictly for a missing NQ price:
     /// if NQ exists it wins even when HQ happens to be cheaper, because the NQ market is what this column tracks
-    /// (a cheaper HQ listing is a momentary quirk, not a purchasing strategy).
+    /// (a cheaper HQ listing is a momentary quirk, not a purchasing strategy). A listing far above the real sales is
+    /// not believed here either (<see cref="MaxListingOverSales"/>), or one joke listing makes every recipe that uses
+    /// the material look like a loss.
     /// </summary>
     public long? UnitCost(uint itemId, IPriceSource prices)
     {
         long? best = null;
         var q = prices.Get(itemId);
-        if (q is not null)
-        {
-            var p = q.MinListingNq ?? q.AvgSaleNq ?? q.MedianNq
-                 ?? q.MinListingHq ?? q.AvgSaleHq ?? q.MedianHq;
-            if (p is { } mp && mp > 0) best = mp;
-        }
+        if (q is not null && BuyPrice(q) is { } p && p > 0) best = p;
         if (_data.IsGilVendor(itemId, out var gil) && gil > 0 && (best is null || gil < best))
             best = gil;
         return best;

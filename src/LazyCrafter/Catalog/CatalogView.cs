@@ -26,7 +26,8 @@ public sealed record ViewRequest(
     bool Descending,
     double UndersuppliedMinVelocity,
     double UndersuppliedMaxStockDays,
-    bool ShowAboveLevel)
+    bool ShowAboveLevel,
+    bool HideLossMakers = true)
 {
     public static SortKey DefaultSort(CatalogTab tab) => tab switch
     {
@@ -44,6 +45,13 @@ public sealed record CatalogView(ViewRequest Request, int Generation, IReadOnlyL
 {
     /// <summary>Items listed more than once because several jobs craft them; only these rows name their job.</summary>
     public IReadOnlySet<uint> SharedResults { get; init; } = new HashSet<uint>();
+
+    /// <summary>Best sellers whose HQ version earns more than the NQ one: these recipes are shown and ranked as HQ.</summary>
+    public IReadOnlySet<uint> BetterHq { get; init; } = new HashSet<uint>();
+
+    /// <summary>Whether this row's money columns are about the HQ version.</summary>
+    public bool IsHq(CatalogRow row) => Request.HqOnly || BetterHq.Contains(row.RecipeId);
+    public ProfitEstimate? Est(CatalogRow row) => row.Est(IsHq(row));
 
     public static readonly CatalogView Empty = new(
         new ViewRequest(CatalogTab.All, 0, false, 0, false, "", SortKey.Level, true, 3, 7, false), -1, Array.Empty<CatalogRow>(), null);
@@ -86,19 +94,36 @@ public static class ViewBuilder
         if (under is not null)
             rows = rows.GroupBy(r => r.ResultItemId).Select(g => g.OrderByDescending(r => r.JobLevel - r.Level).ThenBy(r => r.RecipeId).First());
 
+        var betterHq = new HashSet<uint>();
+        if (under is not null)
+        {
+            rows = rows.ToList();
+            if (!req.HqOnly) betterHq = rows.Where(r => EarnedPerDay(r.Hq) > Math.Max(0, EarnedPerDay(r.Nq) ?? 0)).Select(r => r.RecipeId).ToHashSet();
+            if (req.HideLossMakers) rows = rows.Where(r => !LosesGil(r, req.HqOnly));
+        }
+
         var list = rows.ToList();
-        Sort(list, req, under);
+        Sort(list, req, under, r => r.Est(req.HqOnly || betterHq.Contains(r.RecipeId)));
         var shared = list.GroupBy(r => r.ResultItemId).Where(g => g.Skip(1).Any()).Select(g => g.Key).ToHashSet();
-        return new CatalogView(req, snap.Generation, list, under) { SharedResults = shared };
+        return new CatalogView(req, snap.Generation, list, under) { SharedResults = shared, BetterHq = betterHq };
     }
 
     /// <summary>The recipe is one the character can craft now, or the request does not care.</summary>
     public static bool InLevelRange(CatalogRow row, ViewRequest req, CatalogSnapshot snap) =>
         req.ShowAboveLevel || snap.Jobs.Count == 0 || (row.JobLevel > 0 && row.Level <= row.JobLevel);
 
-    private static void Sort(List<CatalogRow> list, ViewRequest req, IReadOnlyDictionary<uint, UndersuppliedItem>? under)
+    /// <summary>Cash margin times sales for one quality; <c>null</c> while its margin is unknown.</summary>
+    private static double? EarnedPerDay(ProfitEstimate? e) => e?.MarginCashPerUnit * e?.Velocity;
+
+    /// <summary>At least one quality has a known margin, and none that has one both sells and earns. An unknown margin is not a loss.</summary>
+    private static bool LosesGil(CatalogRow row, bool hqOnly)
     {
-        var hq = req.HqOnly;
+        var known = (hqOnly ? [EarnedPerDay(row.Hq)] : new[] { EarnedPerDay(row.Nq), EarnedPerDay(row.Hq) }).Where(e => e is not null).ToList();
+        return known.Count > 0 && known.All(e => e <= 0);
+    }
+
+    private static void Sort(List<CatalogRow> list, ViewRequest req, IReadOnlyDictionary<uint, UndersuppliedItem>? under, Func<CatalogRow, ProfitEstimate?> est)
+    {
         var desc = req.Descending;
         // Numeric keys: nulls always sink to the bottom regardless of direction; ties by name for stability.
         int Cmp(double? a, double? b)
@@ -115,14 +140,14 @@ public static class ViewBuilder
         {
             SortKey.Name => (x, y) => CmpS(x.Name, y.Name),
             SortKey.Level => (x, y) => Cmp(x.Level, y.Level),
-            SortKey.MarginCash => (x, y) => Cmp(x.Est(hq)?.MarginCash, y.Est(hq)?.MarginCash),
-            SortKey.MarginMarket => (x, y) => Cmp(x.Est(hq)?.MarginMarket, y.Est(hq)?.MarginMarket),
-            SortKey.PerDay => (x, y) => Cmp(PerDay(x, hq), PerDay(y, hq)),
-            SortKey.Velocity => (x, y) => Cmp(under is not null ? Under(under, x)?.Velocity : x.Est(hq)?.Velocity, under is not null ? Under(under, y)?.Velocity : y.Est(hq)?.Velocity),
-            SortKey.Saturation => (x, y) => Cmp(Sat(x, hq), Sat(y, hq)),
+            SortKey.MarginCash => (x, y) => Cmp(est(x)?.MarginCash, est(y)?.MarginCash),
+            SortKey.MarginMarket => (x, y) => Cmp(est(x)?.MarginMarket, est(y)?.MarginMarket),
+            SortKey.PerDay => (x, y) => Cmp(PerDay(est(x)), PerDay(est(y))),
+            SortKey.Velocity => (x, y) => Cmp(under is not null ? Under(under, x)?.Velocity : est(x)?.Velocity, under is not null ? Under(under, y)?.Velocity : est(y)?.Velocity),
+            SortKey.Saturation => (x, y) => Cmp(Sat(est(x)), Sat(est(y))),
             SortKey.Scrip => (x, y) => Cmp(x.Scrip > 0 ? x.Scrip : null, y.Scrip > 0 ? y.Scrip : null),
             SortKey.Desynth => (x, y) => Cmp(x.Desynth, y.Desynth),
-            SortKey.CashCost => (x, y) => Cmp(CashCost(x, hq), CashCost(y, hq)),
+            SortKey.CashCost => (x, y) => Cmp(CashCost(est(x)), CashCost(est(y))),
             SortKey.StockDays => (x, y) => Cmp(under is not null ? Under(under, x)?.SaturationDays : null, under is not null ? Under(under, y)?.SaturationDays : null),
             _ => (x, y) => CmpS(x.Name, y.Name),
         };
@@ -134,8 +159,8 @@ public static class ViewBuilder
     }
 
     private static UndersuppliedItem? Under(IReadOnlyDictionary<uint, UndersuppliedItem> d, CatalogRow r) => d.TryGetValue(r.ResultItemId, out var u) ? u : null;
-    private static double? PerDay(CatalogRow r, bool hq) => r.Est(hq) is { RevenueKnown: true } e ? e.PerDay : null;
-    private static double? Sat(CatalogRow r, bool hq) => r.Est(hq) is { } e && e.Velocity > 0 ? e.SaturationDays : null;
+    private static double? PerDay(ProfitEstimate? est) => est is { RevenueKnown: true } e ? e.PerDay : null;
+    private static double? Sat(ProfitEstimate? est) => est is { } e && e.Velocity > 0 ? e.SaturationDays : null;
     /// <summary>Cost is only meaningful when every material was priced (or on hand); a lower bound sorts last.</summary>
-    private static double? CashCost(CatalogRow r, bool hq) => r.Est(hq) is { CostComplete: true } e ? e.CashCost : null;
+    private static double? CashCost(ProfitEstimate? est) => est is { CostComplete: true } e ? e.CashCost : null;
 }

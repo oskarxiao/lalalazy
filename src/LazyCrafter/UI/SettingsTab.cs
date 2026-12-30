@@ -149,6 +149,9 @@ public sealed class SettingsTab
             cfg.UndersuppliedMaxStockDays = Math.Max(0, maximumDays);
             _changed = true;
         }
+        ImGui.Dummy(new System.Numerics.Vector2(0, Theme.Unit));
+        Setting("Best sellers: hide what would lose gil", () => cfg.HideLossMakers, value => cfg.HideLossMakers = value,
+            "Hides an item when neither its NQ nor its HQ version earns more than the missing materials cost.");
     }
 
     private void DrawDispatchSettings()

@@ -142,13 +142,14 @@ internal static class Program
             var picks = new (string Name, double Velocity, int Listings, double Days)[]
             {
                 ("Grade 8 Tincture of Strength", 1412.0, 96, 2.4), ("Hi-Potion", 310.0, 41, 5.8), ("Peperoncino", 121.4, 12, 1.1), ("Hardsilver Ingot", 96.3, 22, 6.9),
-                ("Titanium Ingot", 84.0, 18, 3.3), ("Grade 8 Tincture of Dexterity", 52.7, 35, 4.6), ("Cotton Cloth", 7.5, 4, 0.8),
+                ("Titanium Ingot", 84.0, 18, 3.3), ("Grade 8 Tincture of Dexterity", 52.7, 35, 4.6),
             };
             var rows = picks.Select(p => x.C.Rows.First(r => r.Name == p.Name)).ToList();
             var under = picks.ToDictionary(p => x.C.Rows.First(r => r.Name == p.Name).ResultItemId,
                 p => new UndersuppliedItem(x.C.Rows.First(r => r.Name == p.Name).ResultItemId, p.Velocity, p.Listings,
                     x.C.Rows.First(r => r.Name == p.Name).RecipeId, p.Days));
             Publish(x, CatalogTab.Undersupplied, rows, under);
+            x.P.Catalog.View = x.P.Catalog.View with { BetterHq = new HashSet<uint> { x.C.Tincture.RecipeId } };   // the HQ mark
             x.Select(x.C.Tincture);
         });
 

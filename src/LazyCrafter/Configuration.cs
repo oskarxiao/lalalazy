@@ -36,6 +36,8 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Best-seller thresholds: at least this many sales a day, and stock for at most this many days of them.</summary>
     public double UndersuppliedMinVelocity { get; set; } = 3;
     public double UndersuppliedMaxStockDays { get; set; } = 7;
+    /// <summary>Leave out best sellers that cost more to make than they sell for, in either quality.</summary>
+    public bool HideLossMakers { get; set; } = true;
 
     /// <summary>
     /// Dispatch toggles (Plan §Phase 4 task 5). Both OFF by default; Phase 5 / Phase 6 wire the behaviour.

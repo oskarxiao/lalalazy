@@ -85,6 +85,11 @@ internal static class ProfitModelTests
                 && E(500, 1_000) is { RevenueNq: 500, IgnoredListing: null }          // below the average is the price to beat
                 && E(100_000_000, 958, RevenueBasis.AvgSale) is { RevenueNq: 958, IgnoredListing: null };
         }),
+        ("a joke listing of a material does not turn its recipes into losses", () =>
+            ProfitModel.BuyPrice(new PriceQuote(World.Ore, 1_000_000, 50, null, null, 40, 45, 1, 1, 9, null)) == 40
+            && ProfitModel.BuyPrice(new PriceQuote(World.Ore, 80, 50, null, null, 40, 45, 1, 1, 9, null)) == 80
+            && ProfitModel.BuyPrice(new PriceQuote(World.Ore, null, 1_000_000, null, null, null, 45, 1, 1, 9, null)) == 45
+            && ProfitModel.BuyPrice(new PriceQuote(World.Ore, 1_000_000, null, null, null, null, null, 0, 0, 1, null)) == 1_000_000),
         ("a joke listing: each quality is judged by its own sales, and stands when nothing ever sold", () =>
         {
             var inv = new FakeInventory().Set(World.Ingot, 2).Set(World.Leather, 1);

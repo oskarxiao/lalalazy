@@ -284,6 +284,20 @@ internal static class Program
         Check(With(CatalogTab.Undersupplied) is { Rows.Count: 120, SharedResults.Count: 0 } one && one.Rows.Single(r => r.ResultItemId == twin.ResultItemId).Job == "ARM",
             "a best seller two jobs can craft is one row, for the job with more levels to spare");
         Check(With(CatalogTab.All) is { SharedResults.Count: 1 } all && all.Rows.Count(r => r.ResultItemId == twin.ResultItemId) == 2, "the full list keeps both recipes and marks them for their job name");
+        // Losses: judged by the better quality, and only once a margin is known.
+        CatalogRow Row(int i, long? nq, long? hq, double hqSales = 10) => svc8.View.Rows[i] with
+        {
+            Nq = twin.Nq! with { MarginCash = nq, Units = 1, Velocity = 10 }, Hq = twin.Nq! with { MarginCash = hq, Units = 1, Velocity = hqSales, Hq = true },
+        };
+        var mixed = svc8.Snapshot with { Rows = [Row(0, 50, 40), Row(1, -50, 40), Row(2, -50, -40), Row(3, null, null), Row(4, -50, 40, hqSales: 0), Row(5, -50, null)] };
+        string Shown(bool hide, bool hqOnly = false)
+        {
+            var v = ViewBuilder.Build(mixed, Under() with { HideLossMakers = hide, HqOnly = hqOnly, Sort = SortKey.MarginCash }, plugin8.GameData!, new RecipeGraph(plugin8.GameData!), new UniversalisClient(plugin8));
+            return string.Join(" ", v.Rows.Select(r => mixed.Rows.ToList().IndexOf(r) + (v.BetterHq.Contains(r.RecipeId) ? "hq" : "") + ":" + v.Est(r)?.MarginCash));
+        }
+        Check(Shown(hide: true) == "0:50 1hq:40 3:", "best sellers leave out losses, show HQ where only HQ earns, and keep unknown margins", Shown(hide: true));
+        Check(Shown(hide: false).Split(' ').Length == 6, "the setting brings the losses back", Shown(hide: false));
+        Check(!Shown(hide: true, hqOnly: true).Contains("hq"), "with the HQ filter on, no row needs the HQ mark", Shown(hide: true, hqOnly: true));
         Check(plugin8.Prices.Primes.Count(n => n > 1) == 3, "an item the market does not know is not asked for again", $"steps {string.Join(",", plugin8.Prices.Primes)}");
         svc8.Dispose();
 
