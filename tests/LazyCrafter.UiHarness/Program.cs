@@ -39,6 +39,8 @@ internal static class Program
         public float? Scale { get; init; }
         /// <summary>Right-click here (after the layout has settled) and require that a popup is open in the last frame.</summary>
         public Vector2? RightClickAt { get; init; }
+        /// <summary>Press the left button at the first point, release it at the second (after the layout has settled).</summary>
+        public (Vector2 From, Vector2 To)? Drag { get; init; }
     }
 
     /// <summary>Everything a scenario can reach: the stub plugin, the real window (by reflection for its private view state) and the fixtures.</summary>
@@ -83,6 +85,11 @@ internal static class Program
 
         // Right-click on a catalog column header: the built-in column menu (show and hide columns) must open.
         yield return new("catalog-column-menu", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, RightClickAt = new Vector2(540, 343) };
+
+        // Dragging a column divider changes that column only: a narrower Lvl leaves Margin as wide as it was, and a wider
+        // Item pushes the last columns out of view, where the horizontal scrollbar reaches them.
+        yield return new("catalog-column-narrowed", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(329, 343), new Vector2(309, 343)) };
+        yield return new("catalog-column-widened", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(282, 343), new Vector2(432, 343)) };
 
         // Typical use: all recipes, a recipe selected, a cart in progress, owned materials partly on a retainer.
         yield return new("catalog-all-typical", DefaultWidth, DefaultHeight, x => CatalogNow(x));
@@ -433,7 +440,7 @@ internal static class Program
             }
 
             // Three frames: window storage, table column widths and the child sizes settle before the one that is kept.
-            var frames = scenario.RightClickAt is null ? 3 : 8;
+            var frames = scenario.RightClickAt is null && scenario.Drag is null ? 3 : 10;
             var popupOpen = false;
             for (var frame = 0; frame < frames; frame++)
             {
@@ -446,6 +453,17 @@ internal static class Program
                         io.AddMouseButtonEvent(1, true);
                     if (frame == 5)
                         io.AddMouseButtonEvent(1, false);
+                }
+                if (scenario.Drag is { } drag)
+                {
+                    if (frame == 3)
+                        io.AddMousePosEvent(drag.From.X, drag.From.Y);
+                    if (frame is 5 or 8)
+                        io.AddMouseButtonEvent(0, frame == 5);
+                    if (frame == 6)
+                        io.AddMousePosEvent(drag.To.X, drag.To.Y);
+                    if (frame == 9)
+                        io.AddMousePosEvent(-10000, -10000);
                 }
                 ImGui.NewFrame();
                 ImGui.SetNextWindowPos(Vector2.Zero);

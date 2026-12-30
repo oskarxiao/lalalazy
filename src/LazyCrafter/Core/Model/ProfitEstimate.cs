@@ -1,14 +1,15 @@
 namespace LazyCrafter.Core.Model;
 
-/// <summary>Which Universalis number stands in for "what this sells for" (Scope §3.3, selectable).</summary>
+/// <summary>
+/// Which Universalis number stands in for "what this sells for" (Scope §3.3, selectable). Saved as a number: 1 was the
+/// median listing, which Universalis stopped sending, and now reads as <see cref="MinListing"/>.
+/// </summary>
 public enum RevenueBasis
 {
     /// <summary>Cheapest current listing at DC scope (default; overstates on thin markets - see velocity cap).</summary>
-    MinListing,
-    /// <summary>Median current listing.</summary>
-    MedianListing,
+    MinListing = 0,
     /// <summary>Average realised sale price.</summary>
-    AvgSale,
+    AvgSale = 2,
 }
 
 /// <summary>

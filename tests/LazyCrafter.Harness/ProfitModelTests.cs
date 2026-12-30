@@ -67,12 +67,12 @@ internal static class ProfitModelTests
             var e = M().Evaluate(World.SwordRecipe, inv, SwordMarket(), taxPct: 5)!;
             return e.Tax == 500 && e.MarginCash == 9_500 && e.MarginMarket == 9_500 - 546;
         }),
-        ("revenue basis is selectable: min listing / median / average sale", () =>
+        ("revenue basis is selectable: min listing / average sale; a saved median (1) reads as min listing", () =>
         {
             var prices = new FakePrices().Set(Q(World.Sword, 10_000, medNq: 12_000, avgNq: 9_000));
             var inv = new FakeInventory().Set(World.Ingot, 2).Set(World.Leather, 1);
             return M(basis: RevenueBasis.MinListing).Evaluate(World.SwordRecipe, inv, prices, 0)!.RevenueNq == 10_000
-                && M(basis: RevenueBasis.MedianListing).Evaluate(World.SwordRecipe, inv, prices, 0)!.RevenueNq == 12_000
+                && M(basis: (RevenueBasis)1).Evaluate(World.SwordRecipe, inv, prices, 0)!.RevenueNq == 10_000
                 && M(basis: RevenueBasis.AvgSale).Evaluate(World.SwordRecipe, inv, prices, 0)!.RevenueNq == 9_000;
         }),
         ("a joke listing is not revenue: above twice the average sale, the sale price counts", () =>

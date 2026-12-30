@@ -74,7 +74,7 @@ public sealed class ProfitModel
         long? marginMarket = revenue is { } rm ? rm - tax - market : null;
 
         var listing = hq ? quote?.MinListingHq : quote?.MinListingNq;
-        var ignored = Basis == RevenueBasis.MinListing && listing is not null && listing != (hq ? unitHq : unitNq) ? listing : null;
+        var ignored = Basis != RevenueBasis.AvgSale && listing is not null && listing != (hq ? unitHq : unitNq) ? listing : null;
 
         var howMany = _graph.HowMany(recipeId, inv);
         var velocity = quote is null ? 0 : SaneVelocity(hq ? quote.VelocityHq : quote.VelocityNq);
@@ -103,7 +103,6 @@ public sealed class ProfitModel
     /// <summary>Revenue-side unit price for the result at the configured basis.</summary>
     private long? Pick(PriceQuote q, bool hq) => Basis switch
     {
-        RevenueBasis.MedianListing => hq ? q.MedianHq : q.MedianNq,
         RevenueBasis.AvgSale => hq ? q.AvgSaleHq : q.AvgSaleNq,
         _ => hq ? Believable(q.MinListingHq, q.AvgSaleHq) : Believable(q.MinListingNq, q.AvgSaleNq),
     };

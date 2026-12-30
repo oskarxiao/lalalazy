@@ -14,7 +14,7 @@ namespace LazyCrafter;
 /// </summary>
 internal static class HubAdapter
 {
-    private static readonly string[] Bases = { "Cheapest listing", "Median listing", "Average sale price" };
+    private static readonly string[] Bases = UI.SettingsTab.RevenueBases.Select(b => b.Label).ToArray();
 
     public static void Declare(HubEndpoint ep, Plugin plugin)
     {
@@ -38,8 +38,8 @@ internal static class HubAdapter
             get: () => c.UndersuppliedMaxStockDays, set: v => { c.UndersuppliedMaxStockDays = Math.Max(0, v); Save(); },
             decimals: 1, group: catalog);
 
-        ep.Choice("revenue_basis", "Revenue basis", Bases, () => (int)c.RevenueBasis,
-            i => { c.RevenueBasis = (RevenueBasis)i; Save(); }, group: prices,
+        ep.Choice("revenue_basis", "Revenue basis", Bases, () => Math.Max(0, Array.FindIndex(UI.SettingsTab.RevenueBases, b => b.Basis == c.RevenueBasis)),
+            i => { c.RevenueBasis = UI.SettingsTab.RevenueBases[i].Basis; Save(); }, group: prices,
             tip: "Which market number stands in for what an item sells for.");
         ep.Toggle("price_by_world", "Price at home world only", () => c.PriceByWorld,
             v =>

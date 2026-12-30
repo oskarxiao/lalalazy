@@ -11,6 +11,10 @@ public sealed class CatalogTable
 {
     private readonly Plugin _plugin;
 
+    /// <summary>The table width and column count each view's item column was last fitted to.</summary>
+    private readonly Dictionary<CatalogTab, (float Width, int Shown)> _fitted = new();
+    private const float MinItemWidth = 120;
+
     // Header text, sort key, kind of column and the sample text that sizes it. Priority 0 is always shown; higher
     // numbers are dropped first when the card is too narrow, so no column is ever cut in half.
     private enum Col
@@ -27,7 +31,7 @@ public sealed class CatalogTable
         Extra,
     }
 
-    private sealed record ColumnSpec(Col Id, string Header, SortKey Key, string Sample, int Priority, bool Stretch = false, ImGuiTableColumnFlags Extra = 0)
+    private sealed record ColumnSpec(Col Id, string Header, SortKey Key, string Sample, int Priority, ImGuiTableColumnFlags Extra = 0)
     {
         /// <summary>Numeric columns draw right-aligned values, so their header is right-aligned too.</summary>
         public bool Right => Id is not Col.Item;
@@ -35,12 +39,12 @@ public sealed class CatalogTable
 
     private static readonly ColumnSpec[] Columns =
     [
-        new(Col.Item, "Item", SortKey.Name, "", 0, true),
+        new(Col.Item, "Item", SortKey.Name, "", 0),
         new(Col.Lvl, "Lvl", SortKey.Level, "100", 2),
-        new(Col.MarginCash, "Margin", SortKey.MarginCash, "<-88,888", 2),
-        new(Col.MarginMarket, "Mkt margin", SortKey.MarginMarket, "<-88,888", 6),
-        new(Col.PerDay, "/day", SortKey.PerDay, "888,888", 1, false, ImGuiTableColumnFlags.PreferSortDescending),
-        new(Col.Vel, "Vel", SortKey.Velocity, "88.8", 7),
+        new(Col.MarginCash, "Margin", SortKey.MarginCash, "<-888,888", 2),
+        new(Col.MarginMarket, "Mkt margin", SortKey.MarginMarket, "<-888,888", 6),
+        new(Col.PerDay, "/day", SortKey.PerDay, "8,888,888", 1, ImGuiTableColumnFlags.PreferSortDescending),
+        new(Col.Vel, "Vel", SortKey.Velocity, "8,888", 7),
         new(Col.Sat, "Sat", SortKey.Saturation, "18.8", 8),
         new(Col.Scrip, "Scrip", SortKey.Scrip, "888", 10),
         new(Col.Desynth, "Desynth", SortKey.Desynth, "~88,888", 9),
@@ -107,14 +111,16 @@ public sealed class CatalogTable
             else
                 height = MathF.Min(rowsHeight, 440);
 
+            // Every column has its own fixed width, so dragging a divider changes that one column and moves the rest. With a
+            // stretching item column on the left, ImGui takes the difference out of the next column on the right instead.
             // Saved column settings go by table id and column index: change the id when the column set changes. Built-in header
             // behaviour: sorting, resizing, reordering and the right-click menu that shows and hides columns.
             var flags = ImGuiTableFlags.Sortable | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY
                       | ImGuiTableFlags.Resizable | ImGuiTableFlags.Reorderable | ImGuiTableFlags.Hideable
-                      | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp;
+                      | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingFixedFit;
             // Resizable columns draw a divider between every column; keep those quieter than the row rules.
             ImGui.PushStyleColor(ImGuiCol.TableBorderLight, Theme.SurfaceBorder with { W = 0.4f });
-            if (!ImGui.BeginTable($"##crafter_catalog_v2_{tab}", specs.Count, flags, new Vector2(tableWidth, height)))
+            if (!ImGui.BeginTable($"##crafter_catalog_v3_{tab}", specs.Count, flags, new Vector2(tableWidth, height)))
             {
                 ImGui.PopStyleColor();
                 return;
@@ -124,8 +130,7 @@ public sealed class CatalogTable
             for (var i = 0; i < specs.Count; i++)
             {
                 var spec = specs[i];
-                var effectiveFlags = spec.Extra;
-                effectiveFlags |= spec.Stretch ? ImGuiTableColumnFlags.WidthStretch : ImGuiTableColumnFlags.WidthFixed;
+                var effectiveFlags = spec.Extra | ImGuiTableColumnFlags.WidthFixed;
                 if (spec.Id == Col.Item)
                     effectiveFlags |= ImGuiTableColumnFlags.NoHide;
                 if (spec.Key == sort)
@@ -134,9 +139,9 @@ public sealed class CatalogTable
                 // Columns that do not fit beside the item name start hidden; the column menu shows them again.
                 if (!visible[i])
                     effectiveFlags |= ImGuiTableColumnFlags.DefaultHide;
-                var width = spec.Stretch ? (spec.Id == Col.Item ? 1f : 1.2f) : ColumnWidth(spec);
-                ImGui.TableSetupColumn(spec.Header, effectiveFlags, width, (uint)spec.Key + 1);
+                ImGui.TableSetupColumn(spec.Header, effectiveFlags, spec.Id == Col.Item ? MinItemWidth : ColumnWidth(spec), (uint)spec.Key + 1);
             }
+            FitItemColumn(tab, tableWidth);
 
             // Built-in header cells (sort clicks, drag to resize or reorder, right-click column menu); the label and the
             // sort arrow are drawn over them so numeric columns line up with their right-aligned values.
@@ -175,7 +180,8 @@ public sealed class CatalogTable
             clipper.Destroy();
             var fade = ImGui.GetScrollMaxY() > 0 && ImGui.GetScrollY() < ImGui.GetScrollMaxY() - 1;
             var fadeMin = ImGui.GetWindowPos();
-            var fadeMax = fadeMin + ImGui.GetWindowSize() - new Vector2(ImGui.GetScrollMaxY() > 0 ? 2 * Theme.Unit + 2 : 0, 0);
+            var fadeMax = fadeMin + ImGui.GetWindowSize() - new Vector2(ImGui.GetScrollMaxY() > 0 ? 2 * Theme.Unit + 2 : 0,
+                ImGui.GetScrollMaxX() > 0 ? ImGui.GetStyle().ScrollbarSize : 0);   // the fade stays off both scrollbars
             ImGui.EndTable();
             ImGui.PopStyleColor();
             if (fade)
@@ -225,13 +231,30 @@ public sealed class CatalogTable
         foreach (var index in Enumerable.Range(1, specs.Count - 1).Where(i => !visible[i]).OrderBy(i => specs[i].Priority))
         {
             var spec = specs[index];
-            var cost = spec.Stretch ? 120f : ColumnWidth(spec) + CellPad;
+            var cost = ColumnWidth(spec) + CellPad;
             if (budget - cost < 0)
                 continue;
             visible[index] = true;
             budget -= cost;
         }
         return visible;
+    }
+
+    /// <summary>
+    /// Give the item column the width the others leave free: when the view first opens, when the window changes size and
+    /// when a column is shown or hidden. Never in between, so a dragged divider stays where it was put.
+    /// </summary>
+    private unsafe void FitItemColumn(CatalogTab tab, float tableWidth)
+    {
+        var table = ImGuiP.GetCurrentTable();
+        var given = table.ColumnsGivenWidth;   // the previous frame's layout, padding included; 0 before the first one
+        var now = (tableWidth, (int)table.ColumnsEnabledCount);
+        if (given <= 0 || (_fitted.TryGetValue(tab, out var last) && last == now))
+            return;
+        _fitted[tab] = now;
+        // Room for the vertical scrollbar is always kept, or it would push the last column out when it appears.
+        var free = tableWidth - ImGui.GetStyle().ScrollbarSize - given;
+        ImGuiP.TableSetColumnWidth(0, MathF.Max(MinItemWidth, table.Columns.Data->WidthGiven + free));
     }
 
     private void DrawRow(CatalogRow row, CatalogView view, bool hq, CatalogTab tab, ref uint selected)
@@ -289,10 +312,10 @@ public sealed class CatalogTable
             {
                 case CatalogTab.LogCompletion:
                     if (estimate is { CostComplete: true })
-                        RightText(Fmt.Gil(estimate.CashCost));
+                        RightNumber(estimate.CashCost, Theme.TextPrimary);
                     else if (estimate is not null)
                     {
-                        RightText(">" + Fmt.Gil(estimate.CashCost), Theme.TextSecondary);
+                        RightNumber(estimate.CashCost, Theme.TextSecondary, ">");
                         if (ImGui.IsItemHovered())
                             ImGui.SetTooltip("Some materials are unpriced; lower bound.");
                     }
@@ -322,7 +345,7 @@ public sealed class CatalogTable
         if (Next(Col.PerDay))
         {
             if (estimate is { RevenueKnown: true })
-                RightText(Fmt.Gil((long)Math.Round(estimate.PerDay)), estimate.PerDay > 0 ? Theme.TextPrimary : Theme.TextSecondary);
+                RightNumber((long)Math.Round(estimate.PerDay), estimate.PerDay > 0 ? Theme.TextPrimary : Theme.TextSecondary);
             else
                 RightText("-", Theme.TextSecondary);
         }
@@ -332,7 +355,12 @@ public sealed class CatalogTable
                 ? under.Velocity
                 : estimate?.Velocity;
             if (velocity is { } value && estimate is not null)
-                RightText(value.ToString("0.#"));
+                            {
+                if (value >= 100)
+                    RightNumber((long)Math.Round(value), Theme.TextPrimary);
+                else
+                    RightText(value.ToString("0.#"));
+            }
             else
                 RightText("-", Theme.TextSecondary);
         }
@@ -349,7 +377,7 @@ public sealed class CatalogTable
         {
             if (row.Desynth is { } desynth && desynth > 0)
             {
-                RightText("~" + Fmt.Gil((long)desynth));
+                RightNumber((long)desynth, Theme.TextPrimary, "~");
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip("Estimated desynth value: sum of drop chance multiplied by market price.");
             }
@@ -368,7 +396,20 @@ public sealed class CatalogTable
             return;
         }
         var color = value < 0 ? Theme.StateRed : Theme.TextPrimary;
-        RightText((estimate is { CostComplete: false } ? "<" : "") + Fmt.Gil(value.Value), color);
+        RightNumber(value.Value, color, estimate is { CostComplete: false } ? "<" : "");
+    }
+
+    /// <summary>
+    /// A number that is never cut: too long for its column it is shortened ("1.2M", the full number on hover). A cell
+    /// clipped at its edge would lose the last digits and read as a much smaller number.
+    /// </summary>
+    private static void RightNumber(long value, Vector4 color, string prefix = "")
+    {
+        var full = prefix + Fmt.Gil(value);
+        var fits = ImGui.CalcTextSize(full).X <= ImGui.GetContentRegionAvail().X;
+        RightText(fits ? full : prefix + Fmt.Short(value), color);
+        if (!fits && ImGui.IsItemHovered())
+            ImGui.SetTooltip(full);
     }
 
     private static void RightText(string text) => RightText(text, Theme.TextPrimary);
@@ -379,6 +420,8 @@ public sealed class CatalogTable
         var available = ImGui.GetContentRegionAvail().X;
         if (available > width)
             ImGui.SetCursorPosX(ImGui.GetCursorPosX() + available - width);
+        else if (width > available + 0.5f)
+            text = "..";   // no room even for the short form
         ImGui.TextColored(color, text);
     }
 }
@@ -387,6 +430,14 @@ public sealed class CatalogTable
 public static class Fmt
 {
     public static string Gil(long value) => value.ToString("N0");
+
+    /// <summary>Three digits or so: 950, 9.5K, 95K, 1.2M, 120M.</summary>
+    public static string Short(long value)
+    {
+        var size = Math.Abs((double)value);
+        var (unit, suffix) = size >= 999_500_000 ? (1e9, "B") : size >= 999_500 ? (1e6, "M") : size >= 1_000 ? (1e3, "K") : (1d, "");
+        return (value / unit).ToString(unit > 1 && size / unit < 9.95 ? "0.#" : "0") + suffix;
+    }
 
     public static string SourceName(SourceKind kind) => kind switch
     {

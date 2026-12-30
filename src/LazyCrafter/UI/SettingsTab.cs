@@ -90,22 +90,22 @@ public sealed class SettingsTab
         }
     }
 
-    private static readonly string[] RevenueBases = ["Cheapest listing", "Median listing", "Average sale price"];
+    internal static readonly (RevenueBasis Basis, string Label)[] RevenueBases = [(RevenueBasis.MinListing, "Cheapest listing"), (RevenueBasis.AvgSale, "Average sale price")];
 
     private void DrawPrices()
     {
         var cfg = _plugin.Config;
         CrafterChrome.Section("Prices", "Only visible rows, the selected recipe and the cart are priced.");
-        var basis = (int)cfg.RevenueBasis;
+        var basis = Math.Max(0, Array.FindIndex(RevenueBases, b => b.Basis == cfg.RevenueBasis));
         CrafterChrome.FieldLabel("Revenue basis");
-        var open = CrafterChrome.BeginCombo("##crafter_revenue_basis", RevenueBases[Math.Clamp(basis, 0, RevenueBases.Length - 1)], MathF.Min(260, CrafterChrome.Avail()));
+        var open = CrafterChrome.BeginCombo("##crafter_revenue_basis", RevenueBases[basis].Label, MathF.Min(260, CrafterChrome.Avail()));
         if (open)
         {
             for (var i = 0; i < RevenueBases.Length; i++)
             {
-                if (!ImGui.Selectable(RevenueBases[i], basis == i) || i == basis)
+                if (!ImGui.Selectable(RevenueBases[i].Label, basis == i) || i == basis)
                     continue;
-                cfg.RevenueBasis = (RevenueBasis)i;
+                cfg.RevenueBasis = RevenueBases[i].Basis;
                 _changed = true;
             }
         }
