@@ -23,7 +23,7 @@ Needs the same environment as the other UI harnesses (`DalamudLibPath`, and for 
 dotnet run --project LazyCrafter.UiHarness.csproj -c Release -- --game
 ```
 
-Game mode writes `output/game/*.png` (21 images) and prints a glyph audit; `--strict-glyphs` turns a missing glyph into a failure. Without `--game` the harness stays hermetic (ImGui built-in font) and writes the 15 default-size scenarios to `output/`; in that mode two byte-identical images fail the run.
+Game mode writes `output/game/*.png` (22 images) and prints a glyph audit; `--strict-glyphs` turns a missing glyph into a failure. Without `--game` the harness stays hermetic (ImGui built-in font) and writes the 15 default-size scenarios to `output/`; in that mode two byte-identical images fail the run.
 
 ## Adding a scenario
 

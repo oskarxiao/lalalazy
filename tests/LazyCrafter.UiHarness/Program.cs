@@ -84,47 +84,38 @@ internal static class Program
         // Right-click on a catalog column header: the built-in column menu (show and hide columns) must open.
         yield return new("catalog-column-menu", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, RightClickAt = new Vector2(540, 343) };
 
-        // Typical use: Craft now bucket, a recipe selected, a cart in progress, owned materials partly on a retainer.
-        yield return new("catalog-now-typical", DefaultWidth, DefaultHeight, x => CatalogNow(x));
-        yield return new("catalog-now-typical-760x560", MinWidth, MinHeight, x => CatalogNow(x)) { GameOnly = true };
-        yield return new("scale150-catalog-now-typical", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Scale = 1.5f };
+        // Typical use: all recipes, a recipe selected, a cart in progress, owned materials partly on a retainer.
+        yield return new("catalog-all-typical", DefaultWidth, DefaultHeight, x => CatalogNow(x));
+        yield return new("catalog-all-typical-760x560", MinWidth, MinHeight, x => CatalogNow(x)) { GameOnly = true };
+        yield return new("scale150-catalog-all-typical", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Scale = 1.5f };
 
-        // Easy bucket: sub-craft ingredient tree. The single-column layout at the minimum width is taller than the
+        // Sub-craft ingredient tree. The single-column layout at the minimum width is taller than the
         // minimum window, so it is shown in full (width at the minimum, height extended).
         yield return new("catalog-easy-760x1200", MinWidth, 1200, x =>
         {
             Logged(x);
-            x.SelectTab(CatalogTab.Easy);
-            Publish(x, CatalogTab.Easy, x.C.Tier(EffortTier.Easy), null);
+            x.SelectTab(CatalogTab.All);
+            Publish(x, CatalogTab.All, x.C.Tier(EffortTier.Easy), null);
             x.Select(x.C.Ingot);
         }) { GameOnly = true };
 
-        // Some effort: the ingredient tree with every Fulfil action (craft, gather, venture, vendor, buy).
+        // The ingredient tree with every Fulfil action (craft, gather, venture, vendor, buy).
         yield return new("catalog-some-effort-tree", DefaultWidth, DefaultHeight, x =>
         {
             Logged(x);
-            x.SelectTab(CatalogTab.SomeEffort);
-            Publish(x, CatalogTab.SomeEffort, x.C.Tier(EffortTier.SomeEffort), null);
+            x.SelectTab(CatalogTab.All);
+            Publish(x, CatalogTab.All, x.C.Tier(EffortTier.SomeEffort), null);
             x.Select(x.C.Chandelier);
         });
 
-        // Real effort bucket with blocked recipes, AllaganTools missing, an untradeable recipe selected.
+        // Hard recipes and recipes without a source, AllaganTools missing, an untradeable recipe selected.
         yield return new("catalog-real-effort-degraded", DefaultWidth, DefaultHeight, x =>
         {
             Logged(x);
             x.P.Inventory.Degraded = true;
-            x.SelectTab(CatalogTab.RealEffort);
-            Publish(x, CatalogTab.RealEffort, x.C.Rows.Where(r => r.Tier >= EffortTier.RealEffort), null, degraded: true);
+            x.SelectTab(CatalogTab.All);
+            Publish(x, CatalogTab.All, x.C.Rows.Where(r => r.Tier >= EffortTier.RealEffort), null, degraded: true);
             x.Select(x.C.Rows.First(r => r.Name == "Ruby Tide Fishing Net"));
-        });
-
-        // Leveling: extra EXP column and the job picker; nothing selected (empty detail card).
-        yield return new("catalog-leveling", DefaultWidth, DefaultHeight, x =>
-        {
-            Logged(x);
-            x.SelectTab(CatalogTab.Leveling);
-            x.Field("_levelingJob", 9u);
-            Publish(x, CatalogTab.Leveling, x.C.Rows.Where(r => r.Tier <= EffortTier.Easy && r.JobId == 9 && r.ExpPerCraft > 0), null);
         });
 
         // Log completion: extra Cost column, recipe not yet crafted.
@@ -169,10 +160,10 @@ internal static class Program
         yield return new("catalog-no-match-page-search", DefaultWidth, DefaultHeight, x =>
         {
             Logged(x);
-            x.SelectTab(CatalogTab.Now);
+            x.SelectTab(CatalogTab.All);
             x.Field("_search", "Rarefied Mythril Cleaver");
             x.Field("_pageSearch", "dispatch");
-            Publish(x, CatalogTab.Now, [], null);
+            Publish(x, CatalogTab.All, [], null);
         });
 
         // Cart.
@@ -182,7 +173,7 @@ internal static class Program
             x.P.GameData = null;
             x.P.GameDataLoad = Task.CompletedTask;
             x.Section("Cart");
-            Publish(x, CatalogTab.Now, [], null, withCart: false);
+            Publish(x, CatalogTab.All, [], null, withCart: false);
         });
         yield return new("cart-populated", DefaultWidth, DefaultHeight, x => CartPopulated(x));
         yield return new("cart-populated-760x560", MinWidth, MinHeight, x => CartPopulated(x)) { GameOnly = true };
@@ -192,12 +183,12 @@ internal static class Program
         {
             Logged(x);
             x.Section("Run");
-            Publish(x, CatalogTab.Now, x.C.Tier(EffortTier.Now), null);
+            Publish(x, CatalogTab.All, x.C.Rows, null);
         });
         yield return new("run-running", DefaultWidth, DefaultHeight, x =>
         {
             Logged(x);
-            Publish(x, CatalogTab.Now, x.C.Tier(EffortTier.Now), null);
+            Publish(x, CatalogTab.All, x.C.Rows, null);
             x.P.Dispatch.Current = DispatchService.Phase.WaitCraftEnd;
             x.P.Dispatch.Status = "Artisan is crafting Hardsilver Ingot x12 (3 of 12 done)";
             // The only clock-dependent image: elapsed time and the start time are live while a run is going.
@@ -209,7 +200,7 @@ internal static class Program
         yield return new("run-failed", DefaultWidth, DefaultHeight, x =>
         {
             Logged(x);
-            Publish(x, CatalogTab.Now, x.C.Tier(EffortTier.Now), null);
+            Publish(x, CatalogTab.All, x.C.Rows, null);
             x.P.Dispatch.Current = DispatchService.Phase.Failed;
             x.P.Dispatch.Status = "GatherBuddyReborn made no progress for 10 min";
             x.P.Dispatch.Snapshot = Fixtures.RunFailed();
@@ -221,7 +212,7 @@ internal static class Program
         {
             Logged(x);
             x.Section("Settings");
-            Publish(x, CatalogTab.Now, x.C.Tier(EffortTier.Now), null);
+            Publish(x, CatalogTab.All, x.C.Rows, null);
         });
         // Everything wrong at once, single-column layout at the minimum width (height extended to show every card).
         yield return new("settings-degraded-760x2600", MinWidth, 2600, x => SettingsDegraded(x)) { GameOnly = true };
@@ -231,8 +222,8 @@ internal static class Program
     {
         Logged(x);
         x.P.Config.ShowAboveLevel = true;
-        x.SelectTab(CatalogTab.Now);
-        Publish(x, CatalogTab.Now, x.C.Tier(EffortTier.Now), null);
+        x.SelectTab(CatalogTab.All);
+        Publish(x, CatalogTab.All, x.C.Rows, null);
         x.Select(x.C.Tincture);
         // Two of the selected recipe's ingredients are owned but sit on a retainer: the Retrieve action shows.
         var sage = Fixtures.Item("Sagolii Sage");
@@ -246,13 +237,13 @@ internal static class Program
     {
         Logged(x);
         x.Section("Cart");
-        Publish(x, CatalogTab.Now, x.C.Tier(EffortTier.Now), null, withCart: true);
+        Publish(x, CatalogTab.All, x.C.Rows, null, withCart: true);
     }
 
     private static void RunBlocked(Ctx x)
     {
         Logged(x);
-        Publish(x, CatalogTab.Now, x.C.Tier(EffortTier.Now), null, withCart: true);
+        Publish(x, CatalogTab.All, x.C.Rows, null, withCart: true);
         x.P.Dispatch.Current = DispatchService.Phase.Blocked;
         x.P.Dispatch.Status = "Waiting for you: 3 shopping stops before the cart can continue";
         x.P.Dispatch.Snapshot = Fixtures.RunBlocked();
@@ -288,7 +279,7 @@ internal static class Program
         guard.Installed["ARControl"] = new Version(8, 4, 1);
         guard.NotLoaded.Add("ARControl");
         guard.OverridesMap["GatherBuddyReborn"] = new Version(99, 0);
-        Publish(x, CatalogTab.Now, x.C.Tier(EffortTier.Now), null, degraded: true);
+        Publish(x, CatalogTab.All, x.C.Rows, null, degraded: true);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -353,7 +344,7 @@ internal static class Program
             : new CartAssessment(EffortTier.Now, [], []);
         var snapshot = new CatalogSnapshot(7, all, Fixtures.ByRecipe(all), TierCounts, 187, Fixtures.JobLevels, cart, totals,
             true, degraded, degraded ? 0 : 3, all.Count(r => r.Nq is not null), new DateTime(2026, 11, 15, 14, 2, 9, DateTimeKind.Local), TimeSpan.FromMilliseconds(412));
-        var request = new ViewRequest(tab, 0, false, 0, false, "", ViewRequest.DefaultSort(tab), ViewRequest.DefaultDescending(tab), 0, 3, 7, true);
+        var request = new ViewRequest(tab, 0, false, 0, false, "", ViewRequest.DefaultSort(tab), ViewRequest.DefaultDescending(tab), 3, 7, true);
         x.P.Catalog.Snapshot = snapshot;
         x.P.Catalog.View = new CatalogView(request, snapshot.Generation, ordered, under);
         x.P.Catalog.Status = $"{ordered.Count} recipes · priced {snapshot.PricedRows} of {all.Count} · computed in 412 ms";
@@ -362,10 +353,9 @@ internal static class Program
 
     private static IEnumerable<CatalogRow> SortFor(CatalogTab tab, IEnumerable<CatalogRow> rows, IReadOnlyDictionary<uint, UndersuppliedItem>? under) => tab switch
     {
-        CatalogTab.Leveling => rows.OrderByDescending(r => r.ExpPerCraft).ThenBy(r => r.Name),
         CatalogTab.LogCompletion => rows.OrderBy(r => r.Est(false) is { CostComplete: true } e ? e.CashCost : long.MaxValue).ThenBy(r => r.Name),
-        CatalogTab.Undersupplied => rows.OrderByDescending(r => under!.TryGetValue(r.ResultItemId, out var u) ? u.Velocity : 0).ThenBy(r => r.Name),
-        _ => rows.OrderByDescending(r => r.Est(false) is { RevenueKnown: true } e ? e.PerDay : double.MinValue).ThenBy(r => r.Name),
+        CatalogTab.Undersupplied => rows.OrderByDescending(r => r.Est(false) is { RevenueKnown: true } e ? e.PerDay : double.MinValue).ThenBy(r => r.Name),
+        _ => rows.OrderByDescending(r => r.Level).ThenBy(r => r.Name),
     };
 
     // -----------------------------------------------------------------------------------------------------------------

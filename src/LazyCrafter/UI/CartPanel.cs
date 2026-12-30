@@ -58,7 +58,7 @@ public sealed class CartPanel
             new CrafterChrome.Stat("Cart lines", cart.Count.ToString(), null,
                 cart.Count == 0 ? "No recipes selected" : $"{cart.Sum(line => line.Crafts):N0} total crafts", null),
             new CrafterChrome.Stat("Missing materials", dataFailed && cart.Count == 0 ? "—" : missingCount.ToString(), null,
-                dataFailed && cart.Count == 0 ? "Unknown until game data loads" : missingCount == 0 ? "Every material is accounted for" : $"Worst tier {Fmt.TierName(totals.Tier)}", null),
+                dataFailed && cart.Count == 0 ? "Unknown until game data loads" : missingCount == 0 ? "Every material is accounted for" : "Listed below with their sources", null),
             new CrafterChrome.Stat("Estimated cash cost", hasEstimate ? (complete ? "" : ">") + Fmt.Gil(cashCost) : "—", null,
                 !hasEstimate ? "No prices available yet" : complete ? "Estimate is complete" : "Lower bound; some unpriced", null));
 
@@ -171,16 +171,15 @@ public sealed class CartPanel
         CrafterChrome.Section("Recipes", "Quantities update the saved cart immediately.");
         var flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp;
         var width = CrafterChrome.Avail();
-        if (!ImGui.BeginTable("##crafter_cart_lines", 5, flags, new System.Numerics.Vector2(width, 0)))
+        if (!ImGui.BeginTable("##crafter_cart_lines", 4, flags, new System.Numerics.Vector2(width, 0)))
             return;
         ImGui.PushTextWrapPos(0f);
         ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new System.Numerics.Vector2(Theme.Unit, Theme.Unit));
         ImGui.TableSetupColumn("Recipe", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Crafts", ImGuiTableColumnFlags.WidthFixed, (3 * CrafterChrome.ControlHeight) + 8);
-        ImGui.TableSetupColumn("Tier", ImGuiTableColumnFlags.WidthFixed, CrafterChrome.TextWidth("Blocked") + (3 * Theme.Unit));
         ImGui.TableSetupColumn("Cost", ImGuiTableColumnFlags.WidthFixed, CrafterChrome.TextWidth("<888,888") + (3 * Theme.Unit));
         ImGui.TableSetupColumn("##remove", ImGuiTableColumnFlags.WidthFixed, CrafterChrome.ControlHeight);
-        CrafterChrome.HeadersRow(["Recipe", "Crafts", "Tier", "Cost", "##remove"], 3);
+        CrafterChrome.HeadersRow(["Recipe", "Crafts", "Cost", "##remove"], 2);
         foreach (var line in snap.Cart)
         {
             ImGui.TableNextRow();
@@ -192,8 +191,6 @@ public sealed class CartPanel
             ImGui.SetNextItemWidth(-1);
             if (ImGui.InputInt("##quantity", ref quantity, 1, 10) && quantity != line.Crafts)
                 _plugin.Catalog.SetCartQuantity(line.RecipeId, quantity);
-            ImGui.TableNextColumn();
-            CellText(Fmt.TierName(line.Assessment.Tier), Fmt.TierColor(line.Assessment.Tier));
             ImGui.TableNextColumn();
             if (line.Estimate is { } estimate)
                 CellText((estimate.CostComplete ? "" : ">") + Fmt.Gil(estimate.CashCost), Theme.TextPrimary, true);
@@ -252,7 +249,7 @@ public sealed class CartPanel
         {
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
-            ImGui.TextColored(Fmt.TierColor(leaf.Tier), _plugin.GameData?.ItemName(leaf.ItemId) ?? $"#{leaf.ItemId}");
+            ImGui.TextColored(Theme.TextPrimary, _plugin.GameData?.ItemName(leaf.ItemId) ?? $"#{leaf.ItemId}");
             ImGui.TableNextColumn();
             CrafterChrome.CellRight(leaf.Missing.ToString(), Theme.TextPrimary);
             ImGui.TableNextColumn();

@@ -26,7 +26,6 @@ public sealed class CatalogTable
         Sat,
         Scrip,
         Desynth,
-        Tier,
         Missing,
         Extra,
     }
@@ -34,7 +33,7 @@ public sealed class CatalogTable
     private sealed record ColumnSpec(Col Id, string Header, SortKey Key, string Sample, int Priority, bool Stretch = false, ImGuiTableColumnFlags Extra = 0)
     {
         /// <summary>Numeric columns draw right-aligned values, so their header is right-aligned too.</summary>
-        public bool Right => Id is not (Col.Item or Col.Job or Col.Tier or Col.Missing);
+        public bool Right => Id is not (Col.Item or Col.Job or Col.Missing);
     }
 
     private static readonly ColumnSpec[] Columns =
@@ -50,7 +49,6 @@ public sealed class CatalogTable
         new(Col.Sat, "Sat", SortKey.Saturation, "18.8", 8),
         new(Col.Scrip, "Scrip", SortKey.Scrip, "888", 10),
         new(Col.Desynth, "Desynth", SortKey.Desynth, "~88,888", 9),
-        new(Col.Tier, "Tier", SortKey.Tier, "Blocked", 4),
         new(Col.Missing, "Missing", SortKey.Missing, "", 11, true),
     ];
 
@@ -66,7 +64,7 @@ public sealed class CatalogTable
     {
         var rows = view.Rows;
         var selectedRecipe = selected;
-        var extra = tab switch { CatalogTab.Leveling => "EXP", CatalogTab.LogCompletion => "Cost", CatalogTab.Undersupplied => "Stock", _ => null };
+        var extra = tab switch { CatalogTab.LogCompletion => "Cost", CatalogTab.Undersupplied => "Stock", _ => null };
         var minHeight = cardHeight > 0 ? cardHeight : rows.Count == 0 ? 240 : 0;
         CrafterChrome.Card("catalog_table", () =>
         {
@@ -89,7 +87,7 @@ public sealed class CatalogTable
             }
             if (rows.Count == 0)
             {
-                CrafterChrome.EmptyState("No recipes match", "No recipes match this effort bucket and filter set. Clear a filter, choose another bucket, or enable Above level.");
+                CrafterChrome.EmptyState("No recipes match", "No recipes match this search and filter set. Clear the search or a filter, or enable Above level.");
                 return;
             }
 
@@ -195,11 +193,12 @@ public sealed class CatalogTable
 
     private static List<ColumnSpec> BuildSpecs(CatalogTab tab, string? extra)
     {
-        var list = new List<ColumnSpec>(Columns);
+        // Best sellers has its own stock column, counted in units; the listing-based one beside it would contradict it.
+        var list = Columns.Where(c => c.Id != Col.Sat || tab != CatalogTab.Undersupplied).ToList();
         if (extra is not null)
         {
-            var key = tab switch { CatalogTab.Leveling => SortKey.Exp, CatalogTab.LogCompletion => SortKey.CashCost, _ => SortKey.StockDays };
-            // The bucket's own column sits next to the item and is the last one dropped.
+            var key = tab == CatalogTab.LogCompletion ? SortKey.CashCost : SortKey.StockDays;
+            // The view's own column sits next to the item and is the last one dropped.
             list.Insert(1, new ColumnSpec(Col.Extra, extra, key, extra == "Stock" ? "88.8 d" : "88,888", 1));
         }
         return list;
@@ -222,7 +221,7 @@ public sealed class CatalogTable
         var itemWidth = Math.Clamp(longest + (4 * Theme.Unit), 160, 260);
         var budget = tableWidth - (2 * Theme.Unit) - itemWidth;
         visible[0] = true;
-        // Always-visible set: the item, the extra column of this bucket and the column the table is sorted by.
+        // Always-visible set: the item, the extra column of this view and the column the table is sorted by.
         for (var i = 1; i < specs.Count; i++)
             if (specs[i].Key == sort || specs[i].Id == Col.Extra)
             {
@@ -248,8 +247,10 @@ public sealed class CatalogTable
 
         bool Next(Col col)
         {
-            // The bucket's own column only exists in the buckets that have one.
-            if (col == Col.Extra && tab is not (CatalogTab.Leveling or CatalogTab.LogCompletion or CatalogTab.Undersupplied))
+            // Must match BuildSpecs: the extra column only exists in the views that have one, Sat everywhere but Best sellers.
+            if (col == Col.Extra && tab is not (CatalogTab.LogCompletion or CatalogTab.Undersupplied))
+                return false;
+            if (col == Col.Sat && tab == CatalogTab.Undersupplied)
                 return false;
             return ImGui.TableNextColumn();
         }
@@ -290,11 +291,6 @@ public sealed class CatalogTable
         {
             switch (tab)
             {
-                case CatalogTab.Leveling:
-                    RightText(row.ExpPerCraft.ToString("N0"));
-                    if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip($"Synthesis EXP per craft at {row.Job} {row.JobLevel} for a level {row.Level} recipe; first-craft bonus not included.");
-                    break;
                 case CatalogTab.LogCompletion:
                     if (estimate is { CostComplete: true })
                         RightText(Fmt.Gil(estimate.CashCost));
@@ -375,8 +371,6 @@ public sealed class CatalogTable
                 RightText("-", Theme.TextSecondary);
             }
         }
-        if (Next(Col.Tier))
-            ImGui.TextColored(Fmt.TierColor(row.Tier), Fmt.TierName(row.Tier));
         if (Next(Col.Missing))
             ImGui.TextUnformatted(CrafterChrome.Fit(row.MissingSummary, ImGui.GetContentRegionAvail().X));
     }
@@ -408,22 +402,6 @@ public sealed class CatalogTable
 public static class Fmt
 {
     public static string Gil(long value) => value.ToString("N0");
-
-    public static string TierName(EffortTier tier) => tier switch
-    {
-        EffortTier.Now => "Now",
-        EffortTier.Easy => "Easy",
-        EffortTier.SomeEffort => "Some",
-        EffortTier.RealEffort => "Real",
-        _ => "Blocked",
-    };
-
-    public static System.Numerics.Vector4 TierColor(EffortTier tier) => tier switch
-    {
-        EffortTier.Now => Theme.StateGreen,
-        EffortTier.Blocked => Theme.StateAmber,
-        _ => Theme.TextPrimary,
-    };
 
     public static string SourceName(SourceKind kind) => kind switch
     {

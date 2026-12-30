@@ -31,10 +31,10 @@ internal static class HubAdapter
         ep.Toggle("show_above_level", "Show recipes above my level", () => c.ShowAboveLevel,
             v => { c.ShowAboveLevel = v; Save(); }, group: catalog,
             tip: "Also lists recipes above the current job level and for jobs not unlocked.");
-        ep.Stepper("undersupplied_min_velocity", "Undersupplied: min sales per day", min: 0, max: 1000, step: 0.5,
+        ep.Stepper("undersupplied_min_velocity", "Best sellers: min sales per day", min: 0, max: 1000, step: 0.5,
             get: () => c.UndersuppliedMinVelocity, set: v => { c.UndersuppliedMinVelocity = Math.Max(0, v); Save(); },
             decimals: 1, group: catalog);
-        ep.Stepper("undersupplied_max_stock_days", "Undersupplied: max days of stock", min: 0, max: 365, step: 1,
+        ep.Stepper("undersupplied_max_stock_days", "Best sellers: max days of stock", min: 0, max: 365, step: 1,
             get: () => c.UndersuppliedMaxStockDays, set: v => { c.UndersuppliedMaxStockDays = Math.Max(0, v); Save(); },
             decimals: 1, group: catalog);
 

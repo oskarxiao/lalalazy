@@ -3,9 +3,10 @@ using LazyCrafter.Core.Model;
 
 namespace LazyCrafter.Catalog;
 
-public enum CatalogTab { Now, Easy, SomeEffort, RealEffort, Leveling, LogCompletion, Undersupplied }
+/// <summary>All: every recipe. LogCompletion: not crafted yet. Undersupplied: shown as "Best sellers".</summary>
+public enum CatalogTab { All, LogCompletion, Undersupplied }
 
-public enum SortKey { Name, Job, Level, Craftable, MarginCash, MarginMarket, PerDay, Velocity, Saturation, Scrip, Desynth, Tier, Missing, Exp, CashCost, StockDays }
+public enum SortKey { Name, Job, Level, Craftable, MarginCash, MarginMarket, PerDay, Velocity, Saturation, Scrip, Desynth, Missing, CashCost, StockDays }
 
 /// <summary>How far the best-seller view is with quoting the market. <paramref name="Failed"/>: Universalis did not answer the last step.</summary>
 public sealed record MarketScan(int Done, int Total, bool Failed);
@@ -23,17 +24,16 @@ public sealed record ViewRequest(
     string Search,
     SortKey Sort,
     bool Descending,
-    uint LevelingJob,
     double UndersuppliedMinVelocity,
     double UndersuppliedMaxStockDays,
     bool ShowAboveLevel)
 {
     public static SortKey DefaultSort(CatalogTab tab) => tab switch
     {
-        CatalogTab.Leveling => SortKey.Exp,
         CatalogTab.LogCompletion => SortKey.CashCost,
-        CatalogTab.Undersupplied => SortKey.Velocity,
-        _ => SortKey.PerDay,
+        CatalogTab.Undersupplied => SortKey.PerDay,
+        // Only what is on screen gets priced, so ranking thousands of recipes by gil would rank the few that happen to have a price.
+        _ => SortKey.Level,
     };
 
     public static bool DefaultDescending(CatalogTab tab) => tab != CatalogTab.LogCompletion;
@@ -43,7 +43,7 @@ public sealed record ViewRequest(
 public sealed record CatalogView(ViewRequest Request, int Generation, IReadOnlyList<CatalogRow> Rows, IReadOnlyDictionary<uint, UndersuppliedItem>? Undersupplied)
 {
     public static readonly CatalogView Empty = new(
-        new ViewRequest(CatalogTab.Now, 0, false, 0, false, "", SortKey.PerDay, true, 0, 3, 2, false), -1, Array.Empty<CatalogRow>(), null);
+        new ViewRequest(CatalogTab.All, 0, false, 0, false, "", SortKey.Level, true, 3, 7, false), -1, Array.Empty<CatalogRow>(), null);
 }
 
 /// <summary>Pure filter + sort. Runs off the framework thread; nothing here touches ImGui or the game.</summary>
@@ -56,13 +56,6 @@ public static class ViewBuilder
 
         switch (req.Tab)
         {
-            case CatalogTab.Now: rows = rows.Where(r => r.Tier == EffortTier.Now); break;
-            case CatalogTab.Easy: rows = rows.Where(r => r.Tier == EffortTier.Easy); break;
-            case CatalogTab.SomeEffort: rows = rows.Where(r => r.Tier == EffortTier.SomeEffort); break;
-            case CatalogTab.RealEffort: rows = rows.Where(r => r.Tier >= EffortTier.RealEffort); break;
-            case CatalogTab.Leveling:
-                rows = rows.Where(r => r.JobId == req.LevelingJob && r.Tier <= EffortTier.Easy && r.ExpPerCraft > 0);
-                break;
             case CatalogTab.LogCompletion: rows = rows.Where(r => !r.LogComplete); break;
             case CatalogTab.Undersupplied:
                 var finder = new UndersuppliedFinder(data, graph) { MinVelocity = req.UndersuppliedMinVelocity, MaxStockDays = req.UndersuppliedMaxStockDays };
@@ -73,7 +66,7 @@ public static class ViewBuilder
                 break;
         }
 
-        if (req.JobFilter != 0 && req.Tab != CatalogTab.Leveling) rows = rows.Where(r => r.JobId == req.JobFilter);
+        if (req.JobFilter != 0) rows = rows.Where(r => r.JobId == req.JobFilter);
         // Scope §3.1: the recipe universe is the jobs you have at >= recipe level unless the toggle says otherwise.
         // When not logged in (no job levels at all) everything shows, so the window is still useful at the title screen.
         rows = rows.Where(r => InLevelRange(r, req, snap));
@@ -123,9 +116,7 @@ public static class ViewBuilder
             SortKey.Saturation => (x, y) => Cmp(Sat(x, hq), Sat(y, hq)),
             SortKey.Scrip => (x, y) => Cmp(x.Scrip > 0 ? x.Scrip : null, y.Scrip > 0 ? y.Scrip : null),
             SortKey.Desynth => (x, y) => Cmp(x.Desynth, y.Desynth),
-            SortKey.Tier => (x, y) => Cmp(TierRank(x.Tier), TierRank(y.Tier)),
             SortKey.Missing => (x, y) => Cmp(x.MissingCount, y.MissingCount),
-            SortKey.Exp => (x, y) => Cmp(x.ExpPerCraft, y.ExpPerCraft),
             SortKey.CashCost => (x, y) => Cmp(CashCost(x, hq), CashCost(y, hq)),
             SortKey.StockDays => (x, y) => Cmp(under is not null ? Under(under, x)?.SaturationDays : null, under is not null ? Under(under, y)?.SaturationDays : null),
             _ => (x, y) => CmpS(x.Name, y.Name),
@@ -142,5 +133,4 @@ public static class ViewBuilder
     private static double? Sat(CatalogRow r, bool hq) => r.Est(hq) is { } e && e.Velocity > 0 ? e.SaturationDays : null;
     /// <summary>Cost is only meaningful when every material was priced (or on hand); a lower bound sorts last.</summary>
     private static double? CashCost(CatalogRow r, bool hq) => r.Est(hq) is { CostComplete: true } e ? e.CashCost : null;
-    private static int TierRank(EffortTier t) => t == EffortTier.Blocked ? 4 : (int)t;
 }

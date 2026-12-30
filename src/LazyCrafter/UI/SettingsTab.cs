@@ -131,10 +131,10 @@ public sealed class SettingsTab
     private void DrawCatalogSettings()
     {
         var cfg = _plugin.Config;
-        CrafterChrome.Section("Catalog thresholds", "Control recipe visibility and the Undersupplied bucket without changing the saved request contract.");
+        CrafterChrome.Section("Catalog thresholds", "Which recipes are listed, and what counts as a best seller.");
         Setting("Show recipes above the current job level or for locked jobs", () => cfg.ShowAboveLevel, value => cfg.ShowAboveLevel = value);
         var minimumVelocity = cfg.UndersuppliedMinVelocity;
-        CrafterChrome.FieldLabel("Undersupplied minimum sales / day");
+        CrafterChrome.FieldLabel("Best sellers: minimum sales per day");
         ImGui.SetNextItemWidth(MathF.Min(180, CrafterChrome.Avail()));
         if (ImGui.InputDouble("##crafter_under_velocity", ref minimumVelocity, 0, 0, "%.1f"))
         {
@@ -143,7 +143,7 @@ public sealed class SettingsTab
         }
         ImGui.Dummy(new System.Numerics.Vector2(0, Theme.Unit));
         var maximumDays = cfg.UndersuppliedMaxStockDays;
-        CrafterChrome.FieldLabel("Undersupplied maximum days of stock");
+        CrafterChrome.FieldLabel("Best sellers: maximum days of stock on the market");
         ImGui.SetNextItemWidth(MathF.Min(180, CrafterChrome.Avail()));
         if (ImGui.InputDouble("##crafter_under_stock_days", ref maximumDays, 0, 0, "%.1f"))
         {

@@ -33,32 +33,27 @@ public sealed class MainWindow : Window
 
     private static readonly Destination[] Destinations =
     [
-        new("catalog.now", "Craft now", "Recipes whose materials are already available, ranked with live market data.", "ready available ingredients craft now", Section.Catalog, CatalogTab.Now),
-        new("catalog.easy", "Easy crafts", "Recipes that need a small amount of straightforward material work.", "easy simple materials craft", Section.Catalog, CatalogTab.Easy),
-        new("catalog.some", "Some effort", "Recipes with a moderate material plan across gathering, vendors and sub-crafts.", "some effort medium materials", Section.Catalog, CatalogTab.SomeEffort),
-        new("catalog.real", "Real effort", "Recipes with the largest material plans and the most involved prerequisites.", "real effort hard materials", Section.Catalog, CatalogTab.RealEffort),
-        new("catalog.leveling", "Leveling", "Crafting-log experience for the selected job and its currently practical recipes.", "leveling experience exp job", Section.Catalog, CatalogTab.Leveling),
-        new("catalog.log", "Log completion", "Recipes not yet recorded as crafted, with their current material cost.", "log completion first craft missing", Section.Catalog, CatalogTab.LogCompletion),
-        new("catalog.under", "Undersupplied", "Craftable results that meet the configured sales and listing thresholds.", "undersupplied listings velocity market", Section.Catalog, CatalogTab.Undersupplied),
-        new("cart", "Cart & materials", "Adjust craft counts, inspect the shared missing-material ledger, and dispatch the plan.", "cart materials missing dispatch teamcraft", Section.Cart, CatalogTab.Now),
-        new("run", "Current run", "Watch each dispatch step, resolve blocked shopping, resume, or copy the full report.", "run dispatch steps blocked resume report stop", Section.Run, CatalogTab.Now),
-        new("settings", "Settings", "Inventory sources, prices, catalog thresholds, dispatch behavior and integrations.", "settings inventory prices sources knightshopper artisan lifestream retainers", Section.Settings, CatalogTab.Now),
+        new("catalog.all", "All recipes", "Every recipe the character can craft. Search by name, or sort by a column.", "all recipes search craft item", Section.Catalog, CatalogTab.All),
+        new("catalog.log", "Not crafted yet", "Recipes the crafting log does not show as crafted, cheapest materials first.", "log completion first craft missing not crafted", Section.Catalog, CatalogTab.LogCompletion),
+        new("catalog.under", "Best sellers", "Craftable items that sell every day and whose stock on the market runs out soon.", "best sellers undersupplied sell stock velocity market profit", Section.Catalog, CatalogTab.Undersupplied),
+        new("cart", "Cart & materials", "Adjust craft counts, inspect the shared missing-material ledger, and dispatch the plan.", "cart materials missing dispatch teamcraft", Section.Cart, CatalogTab.All),
+        new("run", "Current run", "Watch each dispatch step, resolve blocked shopping, resume, or copy the full report.", "run dispatch steps blocked resume report stop", Section.Run, CatalogTab.All),
+        new("settings", "Settings", "Inventory sources, prices, catalog thresholds, dispatch behavior and integrations.", "settings inventory prices sources knightshopper artisan lifestream retainers", Section.Settings, CatalogTab.All),
     ];
 
     private Section _section = Section.Catalog;
 
     // Catalog view state belongs to the UI thread; computation remains on CatalogService's worker.
-    private CatalogTab _tab = CatalogTab.Now;
+    private CatalogTab _tab = CatalogTab.All;
     private uint _jobFilter;
     private bool _hqOnly;
     private float _minVelocity;
     private bool _hideUntradeable;
     private string _search = "";
     private string _pageSearch = "";
-    private SortKey _sort = SortKey.PerDay;
+    private SortKey _sort = SortKey.Level;
     private bool _descending = true;
-    private CatalogTab _sortTab = CatalogTab.Now;
-    private uint _levelingJob;
+    private CatalogTab _sortTab = CatalogTab.All;
     private uint _selectedRecipe;
 
     public MainWindow(Plugin plugin) : base("LazyCrafter##lcraft")
@@ -202,7 +197,7 @@ public sealed class MainWindow : Window
     private void PushRequest(CatalogService svc)
     {
         svc.Request(new ViewRequest(_tab, _jobFilter, _hqOnly, _minVelocity, _hideUntradeable, _search, _sort, _descending,
-            _levelingJob, _plugin.Config.UndersuppliedMinVelocity, _plugin.Config.UndersuppliedMaxStockDays, _plugin.Config.ShowAboveLevel));
+            _plugin.Config.UndersuppliedMinVelocity, _plugin.Config.UndersuppliedMaxStockDays, _plugin.Config.ShowAboveLevel));
     }
 
     private void OnTabChanged(CatalogTab tab)
@@ -235,7 +230,7 @@ public sealed class MainWindow : Window
         if (!snap.LoggedIn)
             return (UiState.Idle, "waiting for a character", "showing every recipe");
         if (_plugin.Catalog.Busy)
-            return (UiState.Running, "computing the catalog", null);
+            return (UiState.Running, _tab == CatalogTab.Undersupplied && _plugin.Catalog.Scan is not null ? "checking the market" : "computing the catalog", null);
         if (_plugin.Catalog.LastError is { } error)
             return (UiState.Failed, "catalog failed", error);
         if (_section == Section.Cart && snap.Cart.Count == 0)
@@ -243,7 +238,7 @@ public sealed class MainWindow : Window
         if (_section == Section.Run && run.State == RunState.Idle)
             return (UiState.Idle, "no run yet", "dispatch a cart to begin");
         if (_section == Section.Catalog && _plugin.Catalog.View.Generation == snap.Generation && _plugin.Catalog.View.Rows.Count == 0)
-            return (UiState.Empty, "no recipes match", "change the filters or effort bucket");
+            return (UiState.Empty, "no recipes match", "change the search or the filters");
         return (UiState.Ready, _section switch
         {
             Section.Cart => "cart ready",
@@ -280,7 +275,7 @@ public sealed class MainWindow : Window
         return _section switch
         {
             Section.Catalog => _plugin.Catalog.Busy ? "Computing" : scope,
-            Section.Cart => snap.Cart.Count == 0 ? "add from the Catalog" : $"worst tier {Fmt.TierName(snap.CartTotals.Tier)}",
+            Section.Cart => snap.Cart.Count == 0 ? "add from the Catalog" : snap.CartTotals.Missing.Any() ? "materials missing" : "materials ready",
             Section.Run => run.State == RunState.Idle ? "" : scope,
             Section.Settings => scope,
             _ => "",
@@ -438,7 +433,7 @@ public sealed class MainWindow : Window
         draw.PopClipRect();
     }
 
-    /// <summary>Effort-bucket row: radio pills, or one full-width field with a menu when they do not fit.</summary>
+    /// <summary>View row: radio pills, or one full-width field with a menu when they do not fit.</summary>
     private float DrawBucketBar(Vector2 winPos, float winWidth, float gutter, float top, CatalogSnapshot snap)
     {
         var draw = ImGui.GetWindowDrawList();
@@ -464,7 +459,7 @@ public sealed class MainWindow : Window
             draw.AddRect(fieldPos, fieldPos + fieldSize, Theme.Pack(hovered ? Theme.Accent : Theme.Accent with { W = 0.6f }), CrafterChrome.Radius);
             var current = Array.IndexOf(tabs, _tab);
             CrafterChrome.DrawFitted(draw, fieldPos + new Vector2(CrafterChrome.Gap, (fieldSize.Y - CrafterChrome.LineHeight()) / 2f),
-                "Bucket · " + labels[Math.Max(0, current)], inner - (4 * CrafterChrome.Gap), Theme.Accent);
+                "View · " + labels[Math.Max(0, current)], inner - (4 * CrafterChrome.Gap), Theme.Accent);
             CrafterChrome.Chevron(draw, fieldPos + new Vector2(inner - CrafterChrome.Gap - 4, fieldSize.Y / 2f), Theme.Accent);
             if (open)
                 ImGui.OpenPopup("##crafterBucketMenu");
@@ -696,30 +691,18 @@ public sealed class MainWindow : Window
         ImGui.InputTextWithHint("##crafter_recipe_search", "Search recipe names...", ref _search, 64);
 
         var jobs = PlayerState.CrafterJobs;
-        var isLeveling = _tab == CatalogTab.Leveling;
-        var current = isLeveling ? _levelingJob : _jobFilter;
-        if (isLeveling && current == 0)
-        {
-            current = snap.Jobs.Where(kv => jobs.Contains(kv.Key)).OrderBy(kv => kv.Value).Select(kv => kv.Key).FirstOrDefault(jobs[0]);
-            _levelingJob = current;
-        }
+        var current = _jobFilter;
         const float jobWidth = 150;
         Place(jobWidth);
         var preview = current == 0 ? "All jobs" : JobLabel(current, snap);
         var comboOpen = CrafterChrome.BeginCombo("##crafter_job", preview, jobWidth);
         if (comboOpen)
         {
-            if (!isLeveling && ImGui.Selectable("All jobs", current == 0))
+            if (ImGui.Selectable("All jobs", current == 0))
                 _jobFilter = 0;
             foreach (var job in jobs)
-            {
-                if (!ImGui.Selectable(JobLabel(job, snap), current == job))
-                    continue;
-                if (isLeveling)
-                    _levelingJob = job;
-                else
+                if (ImGui.Selectable(JobLabel(job, snap), current == job))
                     _jobFilter = job;
-            }
         }
         CrafterChrome.EndCombo(comboOpen);
 
@@ -891,13 +874,9 @@ public sealed class MainWindow : Window
 
     private static string BucketLabel(CatalogTab tab, CatalogSnapshot snap) => tab switch
     {
-        CatalogTab.Now => $"Now ({snap.Count(EffortTier.Now)})",
-        CatalogTab.Easy => $"Easy ({snap.Count(EffortTier.Easy)})",
-        CatalogTab.SomeEffort => $"Some ({snap.Count(EffortTier.SomeEffort)})",
-        CatalogTab.RealEffort => $"Real ({snap.RealEffortCount})",
-        CatalogTab.Leveling => "Leveling",
-        CatalogTab.LogCompletion => $"Log ({snap.NotYetCrafted})",
-        CatalogTab.Undersupplied => "Undersupplied",
+        CatalogTab.All => "All recipes",
+        CatalogTab.LogCompletion => $"Not crafted ({snap.NotYetCrafted})",
+        CatalogTab.Undersupplied => "Best sellers",
         _ => tab.ToString(),
     };
 }

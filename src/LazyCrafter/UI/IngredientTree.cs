@@ -98,12 +98,8 @@ public sealed class IngredientTree
             CrafterChrome.DrawFitted(draw, pos + new System.Numerics.Vector2(0, y),
                 $"{row.Job} {row.Level} · x{row.ResultAmount}/craft · {(row.LogComplete ? "in crafting log" : "not yet crafted")}", width, Theme.TextSecondary, Theme.SecondaryScale);
             y += CrafterChrome.LineHeight(Theme.SecondaryScale) + (2 * Theme.Unit);
-            var tierState = row.Tier == EffortTier.Now ? UiState.Ready : row.Tier == EffortTier.Blocked ? UiState.Blocked : UiState.Idle;
-            var tierName = Fmt.TierName(row.Tier);
-            var tierColor = tierState == UiState.Idle ? Theme.TextPrimary : Copy.MarkColor(tierState);
-            CrafterChrome.DrawText(draw, pos + new System.Numerics.Vector2(0, y), tierName, tierColor);
-            CrafterChrome.DrawFitted(draw, pos + new System.Numerics.Vector2(CrafterChrome.TextWidth(tierName) + (2 * Theme.Unit), y),
-                row.HowMany > 0 ? $"Can craft {row.HowMany}" : "Cannot craft yet", width - CrafterChrome.TextWidth(tierName) - (2 * Theme.Unit), Theme.TextSecondary);
+            CrafterChrome.DrawFitted(draw, pos + new System.Numerics.Vector2(0, y),
+                row.HowMany > 0 ? $"Can craft {row.HowMany} now" : "Materials missing", width, row.HowMany > 0 ? Copy.MarkColor(UiState.Ready) : Theme.TextSecondary);
             y += CrafterChrome.LineHeight() + (3 * Theme.Unit);
             CrafterChrome.Advance(pos, width, y, 0);
 
@@ -167,7 +163,7 @@ public sealed class IngredientTree
         var flags = ImGuiTreeNodeFlags.SpanFullWidth | ImGuiTreeNodeFlags.DefaultOpen;
         if (node.Children.Count == 0)
             flags |= ImGuiTreeNodeFlags.Leaf | ImGuiTreeNodeFlags.NoTreePushOnOpen | ImGuiTreeNodeFlags.Bullet;
-        var color = leaf.Missing == 0 ? Copy.MarkColor(UiState.Ready) : Fmt.TierColor(leaf.Tier);
+        var color = leaf.Missing == 0 ? Copy.MarkColor(UiState.Ready) : Theme.TextPrimary;
         var labelOffset = ImGui.GetFontSize() + (2 * Theme.Unit);
         var name = Name(leaf.ItemId);
         var nodeWidth = ImGui.GetContentRegionAvail().X - labelOffset;

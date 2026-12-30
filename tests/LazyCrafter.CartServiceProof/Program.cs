@@ -259,7 +259,7 @@ internal static class Program
 
         // ------------------------------------------------------------------ test 8
         Console.WriteLine("\n[8] the market scan behind the undersupplied view");
-        ViewRequest Under(string search = "") => new(CatalogTab.Undersupplied, 0, false, 0, false, search, SortKey.Velocity, true, 0, 3, 7, true);
+        ViewRequest Under(string search = "") => new(CatalogTab.Undersupplied, 0, false, 0, false, search, SortKey.Velocity, true, 3, 7, true);
         // Every tenth item sells 100 a day with 200 units listed (2 days of stock); the rest never sells.
         static PriceQuote Quote(uint id) => new(id, 100, null, 100, null, 100, null, id % 10 == 0 ? 100 : 0, 0, 40, null, 200);
         const int Count = 1200;
