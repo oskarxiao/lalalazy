@@ -136,22 +136,33 @@ internal static class Program
             x.Select(x.C.ChandelierUnpriced);
         });
 
-        // Undersupplied: extra Listings column fed by the finder result.
+        // Undersupplied: extra Stock column fed by the finder result (days of stock).
         yield return new("catalog-undersupplied", DefaultWidth, DefaultHeight, x =>
         {
             Logged(x);
             x.SelectTab(CatalogTab.Undersupplied);
-            var picks = new (string Name, double Velocity, int Listings)[]
+            var picks = new (string Name, double Velocity, int Listings, double Days)[]
             {
-                ("Grade 8 Tincture of Strength", 14.0, 1), ("Hi-Potion", 31.0, 2), ("Peperoncino", 12.1, 1), ("Hardsilver Ingot", 9.6, 2),
-                ("Titanium Ingot", 8.4, 1), ("Grade 8 Tincture of Dexterity", 5.2, 1), ("Cotton Cloth", 7.5, 2),
+                ("Grade 8 Tincture of Strength", 1412.0, 96, 2.4), ("Hi-Potion", 310.0, 41, 5.8), ("Peperoncino", 121.4, 12, 1.1), ("Hardsilver Ingot", 96.3, 22, 6.9),
+                ("Titanium Ingot", 84.0, 18, 3.3), ("Grade 8 Tincture of Dexterity", 52.7, 35, 4.6), ("Cotton Cloth", 7.5, 4, 0.8),
             };
             var rows = picks.Select(p => x.C.Rows.First(r => r.Name == p.Name)).ToList();
             var under = picks.ToDictionary(p => x.C.Rows.First(r => r.Name == p.Name).ResultItemId,
                 p => new UndersuppliedItem(x.C.Rows.First(r => r.Name == p.Name).ResultItemId, p.Velocity, p.Listings,
-                    x.C.Rows.First(r => r.Name == p.Name).RecipeId, p.Velocity > 0 ? p.Listings / p.Velocity : double.PositiveInfinity));
+                    x.C.Rows.First(r => r.Name == p.Name).RecipeId, p.Days));
             Publish(x, CatalogTab.Undersupplied, rows, under);
             x.Select(x.C.Tincture);
+        });
+
+        // Undersupplied while the market scan is still running and nothing has matched yet.
+        yield return new("catalog-undersupplied-scanning", DefaultWidth, DefaultHeight, x =>
+        {
+            Logged(x);
+            x.SelectTab(CatalogTab.Undersupplied);
+            Publish(x, CatalogTab.Undersupplied, [], new Dictionary<uint, UndersuppliedItem>());
+            x.P.Catalog.Scan = new MarketScan(2500, 9499, false);
+            x.P.Catalog.Busy = true;
+            x.P.Catalog.Status = "checking the market: 2,500 of 9,499 items";
         });
 
         // Empty filter result with the page search open on the top bar.
@@ -342,7 +353,7 @@ internal static class Program
             : new CartAssessment(EffortTier.Now, [], []);
         var snapshot = new CatalogSnapshot(7, all, Fixtures.ByRecipe(all), TierCounts, 187, Fixtures.JobLevels, cart, totals,
             true, degraded, degraded ? 0 : 3, all.Count(r => r.Nq is not null), new DateTime(2026, 11, 15, 14, 2, 9, DateTimeKind.Local), TimeSpan.FromMilliseconds(412));
-        var request = new ViewRequest(tab, 0, false, 0, false, "", ViewRequest.DefaultSort(tab), ViewRequest.DefaultDescending(tab), 0, 3, 2, true);
+        var request = new ViewRequest(tab, 0, false, 0, false, "", ViewRequest.DefaultSort(tab), ViewRequest.DefaultDescending(tab), 0, 3, 7, true);
         x.P.Catalog.Snapshot = snapshot;
         x.P.Catalog.View = new CatalogView(request, snapshot.Generation, ordered, under);
         x.P.Catalog.Status = $"{ordered.Count} recipes · priced {snapshot.PricedRows} of {all.Count} · computed in 412 ms";

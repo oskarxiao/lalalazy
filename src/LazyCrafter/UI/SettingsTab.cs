@@ -142,12 +142,12 @@ public sealed class SettingsTab
             _changed = true;
         }
         ImGui.Dummy(new System.Numerics.Vector2(0, Theme.Unit));
-        var maximumListings = cfg.UndersuppliedMaxListings;
-        CrafterChrome.FieldLabel("Undersupplied maximum listings");
+        var maximumDays = cfg.UndersuppliedMaxStockDays;
+        CrafterChrome.FieldLabel("Undersupplied maximum days of stock");
         ImGui.SetNextItemWidth(MathF.Min(180, CrafterChrome.Avail()));
-        if (ImGui.InputInt("##crafter_under_listings", ref maximumListings))
+        if (ImGui.InputDouble("##crafter_under_stock_days", ref maximumDays, 0, 0, "%.1f"))
         {
-            cfg.UndersuppliedMaxListings = Math.Max(0, maximumListings);
+            cfg.UndersuppliedMaxStockDays = Math.Max(0, maximumDays);
             _changed = true;
         }
     }

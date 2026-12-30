@@ -34,6 +34,8 @@ public sealed class CatalogService : IDisposable
     public const int PriceWindow = 200;
     /// <summary>Priming rounds per view change before we stop chasing the sort (Scope §6: price the visible set, not everything).</summary>
     public const int MaxPrimeRounds = 3;
+    /// <summary>Items per step of the best-seller scan: the list grows, and a waiting request gets its turn, after each one.</summary>
+    public const int ScanStep = 500;
 
     private readonly Plugin _plugin;
     private readonly IFramework _framework;
@@ -75,6 +77,7 @@ public sealed class CatalogService : IDisposable
     private volatile CatalogView _view = CatalogView.Empty;
     private volatile string _status = "starting";
     private volatile string? _lastError;
+    private volatile MarketScan? _scan;
 
     public CatalogService(Plugin plugin, IFramework framework, IPluginLog log)
     {
@@ -93,6 +96,8 @@ public sealed class CatalogService : IDisposable
     /// <summary>One line for the status bar: "computing...", "ready (n rows)", or the last failure.</summary>
     public string Status => _status;
     public string? LastError => _lastError;
+    /// <summary>The best-seller market scan while it is unfinished; <c>null</c> when every candidate has a quote.</summary>
+    public MarketScan? Scan => _scan;
     public bool Busy { get; private set; }
     public int PriceRequests { get; private set; }
 
@@ -576,6 +581,8 @@ public sealed class CatalogService : IDisposable
         var prices = _plugin.Prices;
         if (string.IsNullOrEmpty(prices.Scope) || _graph is null || _snapshot.Generation == 0) return;
 
+        if (_view.Request.Tab == CatalogTab.Undersupplied && !await ScanMarketAsync(ct).ConfigureAwait(false)) return;
+
         var seen = new HashSet<uint>();
         for (var round = 0; round < MaxPrimeRounds; round++)
         {
@@ -588,8 +595,6 @@ public sealed class CatalogService : IDisposable
             foreach (var row in view.Rows.Take(PriceWindow)) AddRowItems(row, wanted);
             foreach (var id in pinned) if (snap.ByRecipe.TryGetValue(id, out var r)) AddRowItems(r, wanted);
             foreach (var (id, _) in cart) if (snap.ByRecipe.TryGetValue(id, out var r)) AddRowItems(r, wanted);
-            if (view.Request.Tab == CatalogTab.Undersupplied)
-                foreach (var row in snap.Rows) if (row.Marketable) wanted.Add(row.ResultItemId);   // the finder needs the whole craftable set
 
             wanted.RemoveWhere(id => !gd.IsMarketable(id));
             var fresh = wanted.Where(id => prices.IsStale(id) && seen.Add(id)).ToList();
@@ -600,28 +605,64 @@ public sealed class CatalogService : IDisposable
             PriceRequests = prices.RequestsMade;
             if (primed == 0) return;
 
-            // Re-evaluate only the rows whose result or materials were just quoted.
-            var touched = new HashSet<uint>(fresh);
-            var tax = prices.BestTaxPct;
-            var complete = new HashSet<uint>(snap.Rows.Where(r => r.LogComplete).Select(r => r.RecipeId));
-            var changed = 0;
-            foreach (var row in snap.Rows)
-            {
-                if (!touched.Contains(row.ResultItemId) && !row.Leaves.Any(l => touched.Contains(l.ItemId))) continue;
-                var def = _graph.Row(row.RecipeId)!;
-                _rows[row.RecipeId] = _builder!.BuildRow(def, _assess[row.RecipeId], _inv, prices, tax, snap.Jobs, complete);
-                changed++;
-            }
-            ct.ThrowIfCancellationRequested();
-            var priced = _rows.Values.Count(r => r.Nq is { RevenueKnown: true });
-            var cartSnap = BuildCart(gd, _inv, prices, tax, _rows);
-            var tierCounts = new Dictionary<EffortTier, int>(snap.TierCounts);
-            Publish(snap.LoggedIn, snap.Jobs, snap.RetainerCount, tierCounts, snap.NotYetCrafted, priced, cartSnap.Lines, cartSnap.Totals, snap.Duration);
+            var changed = RefineRows(snap, new HashSet<uint>(fresh), ct);
             var before = _view.Rows.Take(PriceWindow).Select(r => r.RecipeId).ToArray();
             BuildView();
             var after = _view.Rows.Take(PriceWindow).Select(r => r.RecipeId).ToArray();
             _log.Debug("LazyCrafter price round {Round}: {Fresh} quoted, {Changed} rows re-evaluated", round, primed, changed);
             if (before.SequenceEqual(after)) return;
+        }
+    }
+
+    /// <summary>Re-evaluate only the rows whose result or materials were just quoted, and publish them.</summary>
+    private int RefineRows(CatalogSnapshot snap, HashSet<uint> touched, CancellationToken ct)
+    {
+        var prices = _plugin.Prices;
+        var tax = prices.BestTaxPct;
+        var complete = new HashSet<uint>(snap.Rows.Where(r => r.LogComplete).Select(r => r.RecipeId));
+        var changed = 0;
+        foreach (var row in snap.Rows)
+        {
+            if (!touched.Contains(row.ResultItemId) && !row.Leaves.Any(l => touched.Contains(l.ItemId))) continue;
+            var def = _graph!.Row(row.RecipeId)!;
+            _rows[row.RecipeId] = _builder!.BuildRow(def, _assess[row.RecipeId], _inv, prices, tax, snap.Jobs, complete);
+            changed++;
+        }
+        ct.ThrowIfCancellationRequested();
+        var priced = _rows.Values.Count(r => r.Nq is { RevenueKnown: true });
+        var cartSnap = BuildCart(_plugin.GameData!, _inv, prices, tax, _rows);
+        var tierCounts = new Dictionary<EffortTier, int>(snap.TierCounts);
+        Publish(snap.LoggedIn, snap.Jobs, snap.RetainerCount, tierCounts, snap.NotYetCrafted, priced, cartSnap.Lines, cartSnap.Totals, snap.Duration);
+        return changed;
+    }
+
+    /// <summary>
+    /// Quote every recipe result the best-seller view may list, a step at a time, showing hits as they are found.
+    /// Returns <c>false</c> when another request came in (the rest is picked up on a later pass) or the market did not
+    /// answer (the one-minute price timer tries again).
+    /// </summary>
+    private async Task<bool> ScanMarketAsync(CancellationToken ct)
+    {
+        var gd = _plugin.GameData!;
+        var prices = _plugin.Prices;
+        var request = _view.Request;
+        var start = _snapshot;
+        var all = start.Rows.Where(r => r.Marketable && ViewBuilder.InLevelRange(r, request, start)).Select(r => r.ResultItemId).Distinct().ToList();
+        // Universalis' own marketable list is known after its first answer; an id it does not have would stay unquoted forever.
+        bool Open(uint id) => gd.IsMarketable(id) && prices.IsMarketable(id) != false && prices.NeedsScan(id);
+        while (true)
+        {
+            var left = all.Where(Open).ToList();
+            if (left.Count == 0) { _scan = null; return true; }
+            _scan = new MarketScan(all.Count - left.Count, all.Count, false);
+            _status = $"checking the market: {_scan.Done:N0} of {_scan.Total:N0} items";
+            var step = left.Take(ScanStep).ToList();
+            var primed = await prices.PrimeAsync(step, ct).ConfigureAwait(false);
+            PriceRequests = prices.RequestsMade;
+            if (primed == 0 && step.Any(Open)) { _scan = _scan with { Failed = true }; return false; }
+            RefineRows(_snapshot, new HashSet<uint>(step), ct);
+            BuildView();
+            lock (_lock) if (_fullDirty || _countsDirty || _viewDirty) return false;
         }
     }
 

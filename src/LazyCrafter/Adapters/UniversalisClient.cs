@@ -17,7 +17,7 @@ namespace LazyCrafter.Adapters;
 ///   (the aggregated endpoint has no listing count and the saturation column needs it);</item>
 /// <item><c>GET /api/v2/marketable</c> cached for the session, <c>GET /api/v2/tax-rates?world=</c> cached
 ///   for the session;</item>
-/// <item>in-memory + on-disk cache (<c>{configDir}/prices.json</c>) with a 10-minute TTL;</item>
+/// <item>in-memory + on-disk cache (<c>{configDir}/prices.json</c>) with a 10-minute TTL (an hour for the market scan);</item>
 /// <item>at most 4 requests in flight, exponential backoff on 429 / 5xx, gzip.</item>
 /// </list>
 /// <see cref="Get"/> is synchronous and only ever reads the cache; <see cref="PrimeAsync"/> fetches what is
@@ -54,6 +54,14 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
 
     /// <summary>How long a quote is served from cache before <see cref="PrimeAsync"/> refetches it.</summary>
     public TimeSpan Ttl { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// How long a quote stays good enough to find best sellers with (sales per day barely move in an hour), and how
+    /// long the disk cache keeps one. Finding them takes a quote for every craftable item, thousands of them.
+    /// </summary>
+    public static readonly TimeSpan ScanTtl = TimeSpan.FromHours(1);
+
+    private TimeSpan KeepFor => Ttl > ScanTtl ? Ttl : ScanTtl;
 
     /// <summary>Universalis scope for the quotes: a data centre name (default) or a world name.</summary>
     public string Scope { get; set; } = "";
@@ -101,6 +109,17 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
     {
         lock (_lock)
             return !_cache.TryGetValue(itemId, out var c) || DateTime.UtcNow - c.FetchedAt > Ttl;
+    }
+
+    /// <summary>True when the market scan needs this quote again: older than <see cref="ScanTtl"/>, or stale and without a stock count.</summary>
+    public bool NeedsScan(uint itemId)
+    {
+        lock (_lock)
+        {
+            if (!_cache.TryGetValue(itemId, out var c)) return true;
+            var age = DateTime.UtcNow - c.FetchedAt;
+            return age > KeepFor || (age > Ttl && c.Quote.UnitsForSale is null);
+        }
     }
 
     // ---------------------------------------------------------------- fetching
@@ -154,7 +173,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
             $"{scope}/{idList}?entries=0&fields=items.itemID,items.listingsCount,items.unitsForSale,items.lastUploadTime,unresolvedItems",
             ct).ConfigureAwait(false);
 
-        var listings = new Dictionary<uint, (int Count, long Upload)>();
+        var listings = new Dictionary<uint, (int Count, int? Units, long Upload)>();
         if (cur is not null && cur.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Object)
         {
             foreach (var p in items.EnumerateObject())
@@ -163,6 +182,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
                 var v = p.Value;
                 listings[id] = (
                     v.TryGetProperty("listingsCount", out var lc) && lc.TryGetInt32(out var n) ? n : 0,
+                    v.TryGetProperty("unitsForSale", out var us) && us.TryGetInt32(out var u) ? u : null,
                     v.TryGetProperty("lastUploadTime", out var lu) && lu.TryGetInt64(out var t) ? t : 0);
             }
         }
@@ -174,15 +194,15 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
             foreach (var r in results.EnumerateArray())
             {
                 if (!r.TryGetProperty("itemId", out var idEl) || !idEl.TryGetUInt32(out var itemId)) continue;
-                var (lc, upload) = listings.TryGetValue(itemId, out var l) ? l : (0, 0L);
-                parsed.Add(Parse(itemId, r, lc, upload));
+                var (lc, units, upload) = listings.TryGetValue(itemId, out var l) ? l : (0, null, 0L);
+                parsed.Add(Parse(itemId, r, lc, upload) with { UnitsForSale = units });
             }
         }
 
         // Items Universalis knows nothing about still get a (empty) quote so we stop asking for them until the TTL lapses.
         var seen = parsed.Select(q => q.ItemId).ToHashSet();
         foreach (var id in ids.Where(id => !seen.Contains(id)))
-            parsed.Add(new PriceQuote(id, null, null, null, null, null, null, 0, 0, 0, null));
+            parsed.Add(new PriceQuote(id, null, null, null, null, null, null, 0, 0, 0, null, 0));
 
         lock (_lock)
         {
@@ -335,7 +355,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
             if (!File.Exists(_cachePath)) return;
             var file = JsonSerializer.Deserialize<DiskFile>(File.ReadAllText(_cachePath), CacheJson);
             if (file is null || file.Version != 1) return;
-            var cutoff = DateTime.UtcNow - Ttl;
+            var cutoff = DateTime.UtcNow - KeepFor;
             lock (_lock)
             {
                 foreach (var e in file.Entries)
@@ -359,7 +379,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
         {
             if (!_dirty) return;
             if (!force && DateTime.UtcNow - _lastDiskWrite < TimeSpan.FromMinutes(1)) return;
-            var cutoff = DateTime.UtcNow - Ttl;
+            var cutoff = DateTime.UtcNow - KeepFor;
             entries = _cache.Values.Where(c => c.FetchedAt > cutoff).Select(c => new DiskEntry(c.Quote, c.FetchedAt)).ToList();
             _dirty = false;
             _lastDiskWrite = DateTime.UtcNow;

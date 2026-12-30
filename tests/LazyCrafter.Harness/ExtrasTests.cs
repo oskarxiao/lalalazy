@@ -59,29 +59,29 @@ internal static class LevelingScoreTests
 
 internal static class UndersuppliedFinderTests
 {
-    private static PriceQuote Q(uint item, double velNq, int listings, double velHq = 0) =>
-        new(item, 100, null, 100, null, 100, null, velNq, velHq, listings, null);
+    private static PriceQuote Q(uint item, double velNq, int? units, double velHq = 0, int listings = 1) =>
+        new(item, 100, null, 100, null, 100, null, velNq, velHq, listings, null, units);
 
-    private static UndersuppliedFinder F(double minVel = 3, int maxList = 2) =>
-        new(World.Build(), new RecipeGraph(World.Build())) { MinVelocity = minVel, MaxListings = maxList };
+    private static UndersuppliedFinder F(double minVel = 3, double maxDays = 7) =>
+        new(World.Build(), new RecipeGraph(World.Build())) { MinVelocity = minVel, MaxStockDays = maxDays };
 
     public static readonly List<(string Name, Func<bool> Check)> Tests = new()
     {
-        ("velocity >= X and listings <= Y, craftable and marketable only; ordered by velocity desc", () =>
+        ("velocity >= X and stock for <= Y days, craftable and marketable only; ordered by velocity desc", () =>
         {
             var prices = new FakePrices()
                 .Set(Q(World.Sword, 10, 1))        // hit
-                .Set(Q(World.Ingot, 5, 2))         // hit (boundary listings)
+                .Set(Q(World.Ingot, 5, 35))        // hit (boundary: exactly 7 days)
                 .Set(Q(World.Ore, 50, 0))          // marketable but not craftable -> dropped when craftableOnly
                 .Set(Q(World.Coal, 2.9, 0))        // below velocity
-                .Set(Q(World.MarketOnly, 20, 3));  // too many listings
+                .Set(Q(World.MarketOnly, 20, 141)); // more than 7 days of stock
             var hits = F().FindCraftable(prices).ToList();
             var any = F().Find([World.Sword, World.Ingot, World.Ore, World.Coal, World.MarketOnly], prices, craftableOnly: false).ToList();
             return hits.Select(h => h.ItemId).SequenceEqual([World.Sword, World.Ingot])
                 && any.Select(h => h.ItemId).SequenceEqual([World.Ore, World.Sword, World.Ingot])
                 && hits[0].RecipeId == World.SwordRecipe && any[0].RecipeId is null;
         }),
-        ("NQ + HQ velocity are summed; recipe honours preferJob; saturation = listings / velocity", () =>
+        ("NQ + HQ velocity are summed; recipe honours preferJob; saturation = units / velocity", () =>
         {
             var prices = new FakePrices().Set(Q(World.Ingot, 2, 2, velHq: 2));
             var bsm = F().Find([World.Ingot], prices, preferJob: World.Bsm).Single();
@@ -89,11 +89,17 @@ internal static class UndersuppliedFinderTests
             return bsm.Velocity == 4 && bsm.RecipeId == World.IngotBsm && arm.RecipeId == World.IngotArm
                 && Math.Abs(bsm.SaturationDays - 0.5) < 1e-9;
         }),
+        ("a popular item with many listings is a hit when they sell out within the limit", () =>
+            F().Find([World.Sword], new FakePrices().Set(Q(World.Sword, 1000, 3000, listings: 96))).Single() is { Listings: 96, SaturationDays: 3 }),
+        ("an unknown stock count is not taken for an empty board", () =>
+            !F().Find([World.Sword], new FakePrices().Set(Q(World.Sword, 1000, null, listings: 0))).Any()),
+        ("nothing sold is never a hit, even with the sales threshold at 0", () =>
+            !F(minVel: 0).Find([World.Sword], new FakePrices().Set(Q(World.Sword, 0, 0))).Any()),
         ("unpriced, untradeable (Leather) and duplicate candidates are skipped; thresholds are configurable", () =>
         {
             var prices = new FakePrices().Set(Q(World.Leather, 99, 0)).Set(Q(World.Sword, 1, 5));
             var strict = F().Find([World.Leather, World.Sword, World.Sword, World.Trophy], prices).ToList();
-            var loose = F(minVel: 1, maxList: 5).Find([World.Sword, World.Sword], prices).ToList();
+            var loose = F(minVel: 1, maxDays: 5).Find([World.Sword, World.Sword], prices).ToList();
             return strict.Count == 0 && loose.Count == 1 && loose[0].ItemId == World.Sword;
         }),
     };

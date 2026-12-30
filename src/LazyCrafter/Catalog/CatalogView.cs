@@ -5,7 +5,10 @@ namespace LazyCrafter.Catalog;
 
 public enum CatalogTab { Now, Easy, SomeEffort, RealEffort, Leveling, LogCompletion, Undersupplied }
 
-public enum SortKey { Name, Job, Level, Craftable, MarginCash, MarginMarket, PerDay, Velocity, Saturation, Scrip, Desynth, Tier, Missing, Exp, CashCost, Listings }
+public enum SortKey { Name, Job, Level, Craftable, MarginCash, MarginMarket, PerDay, Velocity, Saturation, Scrip, Desynth, Tier, Missing, Exp, CashCost, StockDays }
+
+/// <summary>How far the best-seller view is with quoting the market. <paramref name="Failed"/>: Universalis did not answer the last step.</summary>
+public sealed record MarketScan(int Done, int Total, bool Failed);
 
 /// <summary>
 /// What the window wants to see. A value type so the service can tell "same request, nothing to do" from a real
@@ -22,7 +25,7 @@ public sealed record ViewRequest(
     bool Descending,
     uint LevelingJob,
     double UndersuppliedMinVelocity,
-    int UndersuppliedMaxListings,
+    double UndersuppliedMaxStockDays,
     bool ShowAboveLevel)
 {
     public static SortKey DefaultSort(CatalogTab tab) => tab switch
@@ -62,7 +65,7 @@ public static class ViewBuilder
                 break;
             case CatalogTab.LogCompletion: rows = rows.Where(r => !r.LogComplete); break;
             case CatalogTab.Undersupplied:
-                var finder = new UndersuppliedFinder(data, graph) { MinVelocity = req.UndersuppliedMinVelocity, MaxListings = req.UndersuppliedMaxListings };
+                var finder = new UndersuppliedFinder(data, graph) { MinVelocity = req.UndersuppliedMinVelocity, MaxStockDays = req.UndersuppliedMaxStockDays };
                 var hits = finder.Find(snap.Rows.Select(r => r.ResultItemId), prices, craftableOnly: true)
                                  .GroupBy(h => h.ItemId).ToDictionary(g => g.Key, g => g.First());
                 under = hits;
@@ -73,7 +76,7 @@ public static class ViewBuilder
         if (req.JobFilter != 0 && req.Tab != CatalogTab.Leveling) rows = rows.Where(r => r.JobId == req.JobFilter);
         // Scope §3.1: the recipe universe is the jobs you have at >= recipe level unless the toggle says otherwise.
         // When not logged in (no job levels at all) everything shows, so the window is still useful at the title screen.
-        if (!req.ShowAboveLevel && snap.Jobs.Count > 0) rows = rows.Where(r => r.JobLevel > 0 && r.Level <= r.JobLevel);
+        rows = rows.Where(r => InLevelRange(r, req, snap));
         if (req.HqOnly) rows = rows.Where(r => r.CanBeHq);
         if (req.HideUntradeable) rows = rows.Where(r => r.Marketable);
         if (req.MinVelocity > 0) rows = rows.Where(r => (r.Est(req.HqOnly)?.Velocity ?? 0) >= req.MinVelocity);
@@ -87,6 +90,10 @@ public static class ViewBuilder
         Sort(list, req, under);
         return new CatalogView(req, snap.Generation, list, under);
     }
+
+    /// <summary>The recipe is one the character can craft now, or the request does not care.</summary>
+    public static bool InLevelRange(CatalogRow row, ViewRequest req, CatalogSnapshot snap) =>
+        req.ShowAboveLevel || snap.Jobs.Count == 0 || (row.JobLevel > 0 && row.Level <= row.JobLevel);
 
     private static void Sort(List<CatalogRow> list, ViewRequest req, IReadOnlyDictionary<uint, UndersuppliedItem>? under)
     {
@@ -120,7 +127,7 @@ public static class ViewBuilder
             SortKey.Missing => (x, y) => Cmp(x.MissingCount, y.MissingCount),
             SortKey.Exp => (x, y) => Cmp(x.ExpPerCraft, y.ExpPerCraft),
             SortKey.CashCost => (x, y) => Cmp(CashCost(x, hq), CashCost(y, hq)),
-            SortKey.Listings => (x, y) => Cmp(under is not null ? Under(under, x)?.Listings : x.Est(hq)?.Listings, under is not null ? Under(under, y)?.Listings : y.Est(hq)?.Listings),
+            SortKey.StockDays => (x, y) => Cmp(under is not null ? Under(under, x)?.SaturationDays : null, under is not null ? Under(under, y)?.SaturationDays : null),
             _ => (x, y) => CmpS(x.Name, y.Name),
         };
         list.Sort((x, y) =>

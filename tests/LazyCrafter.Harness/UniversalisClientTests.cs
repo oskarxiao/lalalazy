@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using LazyCrafter.Adapters;
+using LazyCrafter.Core.Model;
 
 namespace LazyCrafter.Harness;
 
@@ -133,6 +134,38 @@ internal static class UniversalisClientTests
                 return warn.Count == 1 && warn[0].Contains("gave up after 4 attempts")
                     && debug.Count(l => l.Contains("-> 504")) == 3       // the fourth attempt retries nothing
                     && c.Get(Iron) is null;                              // nothing cached: next prime asks again
+            }),
+
+        ("uc: units for sale are read, and stay unknown when the listing request fails",
+            () =>
+            {
+                static PriceQuote? Units(params Func<HttpResponseMessage>[] current)
+                {
+                    var h = new ScriptedHandler().Route("marketable", Json(200, $"[{Iron}]"))
+                        .Route($"aggregated/Hyperion/{Iron}", Json(200, AggOk))
+                        .Route($"Hyperion/{Iron}", current);
+                    var (c, _, _, _) = Make(h);
+                    c.Scope = "Hyperion";
+                    c.PrimeAsync(new uint[] { Iron }).GetAwaiter().GetResult();
+                    return c.Get(Iron);
+                }
+                return Units(Json(200, """{"items":{"5099":{"listingsCount":3,"unitsForSale":120,"lastUploadTime":1700000000000}}}""")) is { ListingsCount: 3, UnitsForSale: 120 }
+                    && Units(Json(400, "")) is { UnitsForSale: null };
+            }),
+
+        ("uc: the market scan reuses a quote for an hour, unless its stock count is missing",
+            () =>
+            {
+                static bool Needs(int minutesOld, string units)
+                {
+                    var dir = Path.Combine(Path.GetTempPath(), "lcz-uc-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(dir);
+                    File.WriteAllText(Path.Combine(dir, "prices.json"),
+                        $$"""{"Version":1,"Scope":"Hyperion","Entries":[{"Quote":{"ItemId":5099,"VelocityNq":2{{units}}},"FetchedAt":"{{DateTime.UtcNow.AddMinutes(-minutesOld):o}}"}]}""");
+                    return Make(new ScriptedHandler(), dir).Client.NeedsScan(Iron);
+                }
+                const string known = ",\"UnitsForSale\":4";
+                return !Needs(30, known) && Needs(61, known) && !Needs(5, "") && Needs(30, "");
             }),
 
         ("uc: the disk-cache load line logs at Debug, not Warning",

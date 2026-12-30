@@ -121,6 +121,18 @@ namespace LazyCrafter.Adapters
         public Dictionary<uint, PriceQuote> Quotes = new();
         public ManualResetEventSlim? PrimeBlock;
         public Func<uint, bool>? IsStaleOverride;
+        /// <summary>Answers a prime with quotes; <c>null</c> (the default) is a market that never answers.</summary>
+        public Func<IReadOnlyList<uint>, IEnumerable<PriceQuote>>? Answer;
+        /// <summary>Ids the market's own list does not know, once it has answered.</summary>
+        public HashSet<uint> NotOnMarket = new();
+        public List<int> Primes = new();
+        public int Prime(IReadOnlyList<uint> ids)
+        {
+            lock (Primes) Primes.Add(ids.Count);
+            var quotes = Answer?.Invoke(ids).Where(q => !NotOnMarket.Contains(q.ItemId)).ToList() ?? [];
+            foreach (var q in quotes) Quotes[q.ItemId] = q;
+            return quotes.Count;
+        }
         public PriceQuote? Get(uint itemId) => Quotes.TryGetValue(itemId, out var q) ? q : null;
         public bool IsStale(uint itemId)
         {
@@ -153,7 +165,9 @@ namespace LazyCrafter.Adapters
         public PriceQuote? Get(uint id) => owner.Prices.Get(id);
         public bool IsStale(uint id) => owner.Prices.IsStale(id);
         public int RequestsMade => 0;
-        public Task<int> PrimeAsync(IEnumerable<uint> itemIds, CancellationToken ct = default) => Task.FromResult(0);
+        public bool NeedsScan(uint id) => owner.Prices.Get(id) is null;
+        public bool? IsMarketable(uint id) => owner.Prices.Primes.Count == 0 ? null : !owner.Prices.NotOnMarket.Contains(id);
+        public Task<int> PrimeAsync(IEnumerable<uint> itemIds, CancellationToken ct = default) => Task.FromResult(owner.Prices.Prime(itemIds.ToList()));
     }
 
     /// <summary>

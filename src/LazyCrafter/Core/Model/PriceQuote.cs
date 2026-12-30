@@ -24,4 +24,6 @@ public sealed record PriceQuote(
     double VelocityNq,
     double VelocityHq,
     int ListingsCount,
-    DateTimeOffset? LastUpload);
+    DateTimeOffset? LastUpload,
+    /// <summary>Units over all listings (a listing can be a stack of 99); <c>null</c> when the source did not say.</summary>
+    int? UnitsForSale = null);

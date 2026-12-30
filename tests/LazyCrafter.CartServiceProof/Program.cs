@@ -55,11 +55,13 @@ internal static class Program
         public IReadOnlyList<DesynthResult> Desynth(uint itemId) => Array.Empty<DesynthResult>();
     }
 
-    private static (CatalogService svc, FakePluginAdapter plugin) Build(int recipes)
+    private static (CatalogService svc, FakePluginAdapter plugin) Build(int recipes, bool sellable = false)
     {
+        var data = new BigGameData(recipes);
+        if (sellable) for (uint i = 0; i < recipes; i++) data.Marketable.Add(ResultBase + i);
         var plugin = new FakePluginAdapter
         {
-            GameData = new LuminaGameData(new BigGameData(recipes)),
+            GameData = new LuminaGameData(data),
             Prices = { Scope = "dc" },
         };
         Plugin.Pi = plugin;
@@ -198,7 +200,7 @@ internal static class Program
         {
             stock += 3;
             var s = stock;
-            plugin5.Inventory.Counts = ids => new Dictionary<uint, int> { [MatA] = s, [MatB] = 5 };
+            plugin5.Inventory.Counts = ids => new Dictionary<uint, int> { [MatA] = s, [MatB] = 500 };   // plenty of B, or HowMany stops at B and the wait below times out
             svc5.InvalidateCounts();       // what the debounced AllaganTools event now calls
             // deterministically wait for THIS pass to land: HowMany = min(MatA/2, MatB) = s/2
             SpinWait.SpinUntil(() => svc5.Snapshot.Rows.First(r => r.RecipeId == ResultBase).HowMany >= s / 2, 20_000);
@@ -211,7 +213,7 @@ internal static class Program
 
         // ...but a REAL invalidate (login / settings / Refresh button) does resweep.
         svc5.Invalidate();
-        SpinWait.SpinUntil(() => !svc5.Busy, 20_000);
+        SpinWait.SpinUntil(() => plugin5.Player.IsRecipeCompleteCalls > sweepsAfter, 20_000);   // not !Busy: the worker may not have woken yet
         Check(plugin5.Player.IsRecipeCompleteCalls > sweepsAfter, "a full Invalidate() re-reads the crafting log (Refresh still refreshes)", $"{sweepsAfter} -> {plugin5.Player.IsRecipeCompleteCalls}");
         svc5.Dispose();
 
@@ -254,6 +256,55 @@ internal static class Program
         Check(svc7.Snapshot.Rows.First(r => r.RecipeId == ResultBase).HowMany >= 5, "counts pass landed after the hung refine released (HowMany reflects 11 units)", $"HowMany={svc7.Snapshot.Rows.First(r => r.RecipeId == ResultBase).HowMany}");
         Check(plugin7.Player.IsRecipeCompleteCalls == sweeps7, "still zero log reads on the queued counts pass", $"{sweeps7} -> {plugin7.Player.IsRecipeCompleteCalls}");
         svc7.Dispose();
+
+        // ------------------------------------------------------------------ test 8
+        Console.WriteLine("\n[8] the market scan behind the undersupplied view");
+        ViewRequest Under(string search = "") => new(CatalogTab.Undersupplied, 0, false, 0, false, search, SortKey.Velocity, true, 0, 3, 7, true);
+        // Every tenth item sells 100 a day with 200 units listed (2 days of stock); the rest never sells.
+        static PriceQuote Quote(uint id) => new(id, 100, null, 100, null, 100, null, id % 10 == 0 ? 100 : 0, 0, 40, null, 200);
+        const int Count = 1200;
+
+        var (svc8, plugin8) = Build(Count, sellable: true);
+        var hold = new SemaphoreSlim(0);
+        plugin8.Prices.NotOnMarket.Add(ResultBase + 7);
+        plugin8.Prices.Answer = ids => { hold.Wait(); return ids.Select(Quote); };
+        SpinWait.SpinUntil(() => svc8.Snapshot.Generation > 0, 20_000);
+        svc8.Request(Under());
+        SpinWait.SpinUntil(() => svc8.Scan is { Done: 0 }, 20_000);
+        Check(svc8.Scan is { Done: 0, Total: Count, Failed: false }, "the view says how far the scan is before anything is found", $"{svc8.Scan}");
+        hold.Release();
+        SpinWait.SpinUntil(() => svc8.View.Rows.Count > 0, 20_000);
+        Check(svc8.View.Rows.Count == 50 && svc8.Scan is not null, "matches show after the first step, with the scan still running", $"{svc8.View.Rows.Count} rows, {svc8.Scan}");
+        hold.Release(100);
+        SpinWait.SpinUntil(() => svc8.Scan is null && !svc8.Busy, 20_000);
+        Check(svc8.View.Rows.Count == 120 && svc8.Scan is null, "the finished scan lists every match", $"{svc8.View.Rows.Count} rows");
+        Check(plugin8.Prices.Primes.Count(n => n > 1) == 3, "an item the market does not know is not asked for again", $"steps {string.Join(",", plugin8.Prices.Primes)}");
+        svc8.Dispose();
+
+        var (svc9, plugin9) = Build(Count, sellable: true);
+        SpinWait.SpinUntil(() => svc9.Snapshot.Generation > 0, 20_000);
+        svc9.Request(Under());
+        SpinWait.SpinUntil(() => svc9.Scan is { Failed: true }, 20_000);
+        Check(svc9.Scan is { Failed: true } && plugin9.Prices.Primes.Count == 1, "a market that does not answer is reported, not hammered", $"{plugin9.Prices.Primes.Count} requests");
+        plugin9.Prices.Answer = ids => ids.Select(Quote);
+        svc9.RefreshPrices();   // what the one-minute timer does
+        SpinWait.SpinUntil(() => svc9.Scan is null && svc9.View.Rows.Count == 120, 20_000);
+        Check(svc9.View.Rows.Count == 120, "the next try picks the scan up", $"{svc9.View.Rows.Count} rows");
+        svc9.Dispose();
+
+        var (svc10, plugin10) = Build(Count, sellable: true);
+        var hold10 = new SemaphoreSlim(0);
+        plugin10.Prices.Answer = ids => { hold10.Wait(); return ids.Select(Quote); };
+        SpinWait.SpinUntil(() => svc10.Snapshot.Generation > 0, 20_000);
+        svc10.Request(Under());
+        SpinWait.SpinUntil(() => svc10.Scan is not null, 20_000);
+        var other = Under() with { Tab = CatalogTab.LogCompletion };
+        svc10.Request(other);
+        hold10.Release();
+        SpinWait.SpinUntil(() => svc10.View.Request == other, 5_000);
+        Check(svc10.View.Request == other && svc10.View.Rows.Count == Count, "another view is served after one step, not after the whole scan", $"{svc10.View.Request.Tab}");
+        hold10.Release(1000);
+        svc10.Dispose();
 
         Console.WriteLine($"\n{(_failures == 0 ? "OK" : "FAILED")}");
         Environment.ExitCode = _failures == 0 ? 0 : 1;

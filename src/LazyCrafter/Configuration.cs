@@ -33,9 +33,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Show recipes above the character's job level / for jobs not unlocked (Scope §3.1 toggle). Off by default.</summary>
     public bool ShowAboveLevel { get; set; } = false;
 
-    /// <summary>Undersupplied finder thresholds (Plan §Phase 2 task 5: velocity >= X, listings <= Y).</summary>
+    /// <summary>Best-seller thresholds: at least this many sales a day, and stock for at most this many days of them.</summary>
     public double UndersuppliedMinVelocity { get; set; } = 3;
-    public int UndersuppliedMaxListings { get; set; } = 2;
+    public double UndersuppliedMaxStockDays { get; set; } = 7;
 
     /// <summary>
     /// Dispatch toggles (Plan §Phase 4 task 5). Both OFF by default; Phase 5 / Phase 6 wire the behaviour.

@@ -121,7 +121,7 @@ using (var uni2 = new UniversalisClient(cacheDir, "probe", Console.WriteLine, _ 
     if (snap.Rows.Count != gd.RecipeCount) { Console.WriteLine($"FAIL: rows {snap.Rows.Count} != recipes {gd.RecipeCount}"); return 1; }
 
     // Every tab, default sort, then price the top window of the Now tab and re-evaluate like PrimeAndRefine does.
-    ViewRequest Req(CatalogTab tab, bool hq = false) => new(tab, 0, hq, 0, false, "", ViewRequest.DefaultSort(tab), ViewRequest.DefaultDescending(tab), 10, 3, 2, false);
+    ViewRequest Req(CatalogTab tab, bool hq = false) => new(tab, 0, hq, 0, false, "", ViewRequest.DefaultSort(tab), ViewRequest.DefaultDescending(tab), 10, 3, 7, false);
     foreach (var tab in Enum.GetValues<CatalogTab>())
     {
         var swV = System.Diagnostics.Stopwatch.StartNew();

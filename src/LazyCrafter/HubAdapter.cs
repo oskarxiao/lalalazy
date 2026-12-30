@@ -34,9 +34,9 @@ internal static class HubAdapter
         ep.Stepper("undersupplied_min_velocity", "Undersupplied: min sales per day", min: 0, max: 1000, step: 0.5,
             get: () => c.UndersuppliedMinVelocity, set: v => { c.UndersuppliedMinVelocity = Math.Max(0, v); Save(); },
             decimals: 1, group: catalog);
-        ep.Stepper("undersupplied_max_listings", "Undersupplied: max listings", min: 0, max: 500, step: 1,
-            get: () => c.UndersuppliedMaxListings, set: v => { c.UndersuppliedMaxListings = Math.Max(0, (int)v); Save(); },
-            group: catalog);
+        ep.Stepper("undersupplied_max_stock_days", "Undersupplied: max days of stock", min: 0, max: 365, step: 1,
+            get: () => c.UndersuppliedMaxStockDays, set: v => { c.UndersuppliedMaxStockDays = Math.Max(0, v); Save(); },
+            decimals: 1, group: catalog);
 
         ep.Choice("revenue_basis", "Revenue basis", Bases, () => (int)c.RevenueBasis,
             i => { c.RevenueBasis = (RevenueBasis)i; Save(); }, group: prices,

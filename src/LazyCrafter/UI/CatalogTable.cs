@@ -66,7 +66,7 @@ public sealed class CatalogTable
     {
         var rows = view.Rows;
         var selectedRecipe = selected;
-        var extra = tab switch { CatalogTab.Leveling => "EXP", CatalogTab.LogCompletion => "Cost", CatalogTab.Undersupplied => "Listings", _ => null };
+        var extra = tab switch { CatalogTab.Leveling => "EXP", CatalogTab.LogCompletion => "Cost", CatalogTab.Undersupplied => "Stock", _ => null };
         var minHeight = cardHeight > 0 ? cardHeight : rows.Count == 0 ? 240 : 0;
         CrafterChrome.Card("catalog_table", () =>
         {
@@ -78,6 +78,15 @@ public sealed class CatalogTable
                     CrafterChrome.EmptyState("Applying filters", "Applying the new filters to the current catalog.");
                 return;
             }
+            // The scan covers thousands of items; until it is through, an empty list means "not yet", not "nothing".
+            if (rows.Count == 0 && tab == CatalogTab.Undersupplied && _plugin.Catalog.Scan is { } scan)
+            {
+                if (scan.Failed)
+                    CrafterChrome.EmptyState("The market did not answer", $"{scan.Done:N0} of {scan.Total:N0} items checked. Universalis is asked again within a minute.");
+                else
+                    CrafterChrome.EmptyState("Checking the market", $"{scan.Done:N0} of {scan.Total:N0} items checked. Matches appear here as they are found.");
+                return;
+            }
             if (rows.Count == 0)
             {
                 CrafterChrome.EmptyState("No recipes match", "No recipes match this effort bucket and filter set. Clear a filter, choose another bucket, or enable Above level.");
@@ -87,7 +96,9 @@ public sealed class CatalogTable
             var cardTop = ImGui.GetCursorScreenPos().Y - CrafterChrome.CardPadding;
             var caption = view.Generation != snap.Generation
                 ? $"Updating · showing {rows.Count:N0} rows while the new view is computed"
-                : $"{rows.Count:N0} recipes · select for ingredients · right-click for cart actions";
+                : tab == CatalogTab.Undersupplied && _plugin.Catalog.Scan is { } running
+                    ? $"{rows.Count:N0} recipes so far · {running.Done:N0} of {running.Total:N0} items checked{(running.Failed ? " · the market did not answer, retrying within a minute" : "")}"
+                    : $"{rows.Count:N0} recipes · select for ingredients · right-click for cart actions";
             var captionPos = ImGui.GetCursorScreenPos();
             var captionWidth = CrafterChrome.Avail();
             CrafterChrome.DrawFitted(ImGui.GetWindowDrawList(), captionPos, caption, captionWidth, Theme.TextSecondary, Theme.SecondaryScale);
@@ -187,9 +198,9 @@ public sealed class CatalogTable
         var list = new List<ColumnSpec>(Columns);
         if (extra is not null)
         {
-            var key = tab switch { CatalogTab.Leveling => SortKey.Exp, CatalogTab.LogCompletion => SortKey.CashCost, _ => SortKey.Listings };
+            var key = tab switch { CatalogTab.Leveling => SortKey.Exp, CatalogTab.LogCompletion => SortKey.CashCost, _ => SortKey.StockDays };
             // The bucket's own column sits next to the item and is the last one dropped.
-            list.Insert(1, new ColumnSpec(Col.Extra, extra, key, extra == "Listings" ? "888" : "88,888", 1));
+            list.Insert(1, new ColumnSpec(Col.Extra, extra, key, extra == "Stock" ? "88.8 d" : "88,888", 1));
         }
         return list;
     }
@@ -300,7 +311,11 @@ public sealed class CatalogTable
                     break;
                 default:
                     if (view.Undersupplied is { } items && items.TryGetValue(row.ResultItemId, out var item))
-                        RightText(item.Listings.ToString(), Theme.StateAmber);
+                    {
+                        RightText($"{item.SaturationDays:0.#} d");
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip($"The market has stock for {item.SaturationDays:0.#} days at {item.Velocity:0.#} sold per day ({item.Listings} listings).");
+                    }
                     else
                         RightText("-", Theme.TextSecondary);
                     break;

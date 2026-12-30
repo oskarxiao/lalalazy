@@ -51,6 +51,7 @@ namespace LazyCrafter.Catalog
         public CatalogView View { get; set; } = CatalogView.Empty;
         public string Status { get; set; } = "";
         public string? LastError { get; set; }
+        public MarketScan? Scan { get; set; }
         public bool Busy { get; set; }
         public Dictionary<uint, long> UnitCosts { get; } = [];
 
