@@ -182,7 +182,9 @@ public sealed class CatalogTable
             var fadeMin = ImGui.GetWindowPos();
             var fadeMax = fadeMin + ImGui.GetWindowSize() - new Vector2(ImGui.GetScrollMaxY() > 0 ? 2 * Theme.Unit + 2 : 0,
                 ImGui.GetScrollMaxX() > 0 ? ImGui.GetStyle().ScrollbarSize : 0);   // the fade stays off both scrollbars
+            var table = ImGuiP.GetCurrentTable();
             ImGui.EndTable();
+            EndAtLastColumn(table);
             ImGui.PopStyleColor();
             if (fade)
                 CrafterChrome.FadeBottom(ImGui.GetForegroundDrawList(), fadeMin, fadeMax, Theme.Pack(Theme.Surface));
@@ -261,6 +263,25 @@ public sealed class CatalogTable
         _fitted[tab] = now;
         var free = tableWidth - RightMargin - given;
         ImGuiP.TableSetColumnWidth(0, MathF.Max(MinItemWidth, table.Columns.Data->WidthGiven + free));
+    }
+
+    /// <summary>
+    /// ImGui paints row backgrounds and rules across the whole table, also right of the last column, which reads as one
+    /// more, empty column. Paint that strip over, so the table visibly ends at its last divider.
+    /// </summary>
+    private static unsafe void EndAtLastColumn(ImGuiTablePtr table)
+    {
+        if (table.RightMostEnabledColumn < 0)
+            return;
+        var window = table.InnerWindow;
+        var min = new Vector2(table.Columns.Data[table.RightMostEnabledColumn].MaxX + 1, window.InnerRect.Min.Y);
+        var max = window.InnerRect.Max;   // without the scrollbars
+        if (min.X >= max.X)
+            return;
+        // The table's own list, after its content: above the rows, below popups such as the column menu.
+        window.DrawList.PushClipRect(min, max, false);
+        window.DrawList.AddRectFilled(min, max, Theme.Pack(Theme.Surface with { W = 1 }));
+        window.DrawList.PopClipRect();
     }
 
     private void DrawRow(CatalogRow row, CatalogView view, CatalogTab tab, ref uint selected)
