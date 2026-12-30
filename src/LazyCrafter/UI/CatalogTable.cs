@@ -207,6 +207,13 @@ public sealed class CatalogTable
     // ImGui adds the cell padding (2 x 8 px) to a fixed column's content width; ColumnWidth is the content only.
     private const float CellPad = 4 * Theme.Unit;
 
+    /// <summary>
+    /// Kept free right of the last column: the vertical scrollbar, which would otherwise cover the column when it
+    /// appears, and one cell padding. ImGui cuts the outer padding of the last column, so without it the numbers touch
+    /// the scrollbar, the closing divider is missing, and the table looks cut off.
+    /// </summary>
+    private static float RightMargin => ImGui.GetStyle().ScrollbarSize + CellPad;
+
     private static float ColumnWidth(ColumnSpec spec)
         => MathF.Max(CrafterChrome.TextWidth(spec.Header) + CrafterChrome.SortArrowReserve, CrafterChrome.TextWidth(spec.Sample));
 
@@ -219,7 +226,7 @@ public sealed class CatalogTable
         for (var i = 0; i < Math.Min(rows.Count, 150); i++)
             longest = MathF.Max(longest, CrafterChrome.TextWidth(rows[i].Name));
         var itemWidth = Math.Clamp(longest + (4 * Theme.Unit), 160, 260);
-        var budget = tableWidth - (2 * Theme.Unit) - itemWidth;
+        var budget = tableWidth - RightMargin - itemWidth;
         visible[0] = true;
         // Always-visible set: the item, the extra column of this view and the column the table is sorted by.
         for (var i = 1; i < specs.Count; i++)
@@ -252,8 +259,7 @@ public sealed class CatalogTable
         if (given <= 0 || (_fitted.TryGetValue(tab, out var last) && last == now))
             return;
         _fitted[tab] = now;
-        // Room for the vertical scrollbar is always kept, or it would push the last column out when it appears.
-        var free = tableWidth - ImGui.GetStyle().ScrollbarSize - given;
+        var free = tableWidth - RightMargin - given;
         ImGuiP.TableSetColumnWidth(0, MathF.Max(MinItemWidth, table.Columns.Data->WidthGiven + free));
     }
 

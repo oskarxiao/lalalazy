@@ -86,10 +86,10 @@ internal static class Program
         // Right-click on a catalog column header: the built-in column menu (show and hide columns) must open.
         yield return new("catalog-column-menu", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, RightClickAt = new Vector2(540, 343) };
 
-        // Dragging a column divider changes that column only: a narrower Lvl leaves Margin as wide as it was, and a wider
+        // Dragging a column divider changes that column only: a narrower Mkt margin keeps its whole title and leaves /day as wide as it was, and a wider
         // Item pushes the last columns out of view, where the horizontal scrollbar reaches them.
-        yield return new("catalog-column-narrowed", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(329, 343), new Vector2(309, 343)) };
-        yield return new("catalog-column-widened", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(282, 343), new Vector2(432, 343)) };
+        yield return new("catalog-column-narrowed", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(482, 343), new Vector2(470, 343)) };
+        yield return new("catalog-column-widened", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(266, 343), new Vector2(416, 343)) };
 
         // Typical use: all recipes, a recipe selected, a cart in progress, owned materials partly on a retainer.
         yield return new("catalog-all-typical", DefaultWidth, DefaultHeight, x => CatalogNow(x));
@@ -152,6 +152,18 @@ internal static class Program
             x.P.Catalog.View = x.P.Catalog.View with { BetterHq = new HashSet<uint> { x.C.Tincture.RecipeId } };   // the HQ mark
             x.Select(x.C.Tincture);
         });
+
+        // The same view with more rows than fit, at the size and font of a real session: the vertical scrollbar takes its
+        // share, and the last column must still be whole.
+        yield return new("catalog-undersupplied-long-1202x760", 1202, 760, x =>
+        {
+            Logged(x);
+            x.SelectTab(CatalogTab.Undersupplied);
+            var rows = x.C.Rows.Where(r => r.Marketable).ToList();
+            Publish(x, CatalogTab.Undersupplied, rows, rows.GroupBy(r => r.ResultItemId).ToDictionary(g => g.Key, g => new UndersuppliedItem(g.Key, 1312, 40, g.First().RecipeId, 2.1)));
+            x.P.Catalog.View = x.P.Catalog.View with { BetterHq = rows.Select(r => r.RecipeId).ToHashSet() };
+            x.Select(x.C.Tincture);
+        }) { GameOnly = true, Scale = 16f / 17f };
 
         // Undersupplied while the market scan is still running and nothing has matched yet.
         yield return new("catalog-undersupplied-scanning", DefaultWidth, DefaultHeight, x =>

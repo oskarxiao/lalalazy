@@ -323,7 +323,7 @@ internal static class CrafterChrome
         ImGui.PopStyleColor();
         ImGui.PopID();
         var hovered = ImGui.IsItemHovered();
-        var fitted = Fit(label, MathF.Max(8, width - SortArrowReserve));
+        var fitted = Fit(label, MathF.Max(8, width - (sortDirection == 0 ? 0 : SortArrowReserve)));   // only the sorted column has an arrow
         var textWidth = TextWidth(fitted);
         var color = hovered || sortDirection != 0 ? Theme.TextPrimary : Theme.TextSecondary;
         var textX = right ? pos.X + width - textWidth : pos.X;
