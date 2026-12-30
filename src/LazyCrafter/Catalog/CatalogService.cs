@@ -34,8 +34,8 @@ public sealed class CatalogService : IDisposable
     public const int PriceWindow = 200;
     /// <summary>Priming rounds per view change before we stop chasing the sort (Scope §6: price the visible set, not everything).</summary>
     public const int MaxPrimeRounds = 3;
-    /// <summary>Items per step of the best-seller scan: the list grows, and a waiting request gets its turn, after each one.</summary>
-    public const int ScanStep = 500;
+    /// <summary>Items per step of the best-seller scans: the list grows, and a waiting request gets its turn, after each one. A few seconds' worth.</summary>
+    public int ScanStep { get; set; } = 2000;
 
     private readonly Plugin _plugin;
     private readonly IFramework _framework;
@@ -72,12 +72,15 @@ public sealed class CatalogService : IDisposable
     private ViewRequest _request = CatalogView.Empty.Request;
     private List<(uint RecipeId, int Crafts)> _cart;
     private HashSet<uint> _pinned = new();
+    private volatile IReadOnlyList<MaterialRow>? _materialRows;
 
     private volatile CatalogSnapshot _snapshot = CatalogSnapshot.Empty;
     private volatile CatalogView _view = CatalogView.Empty;
     private volatile string _status = "starting";
     private volatile string? _lastError;
     private volatile MarketScan? _scan;
+    private volatile MarketScan? _gatherScan;
+    private volatile GatherScanRequest? _scanGathered;
 
     public CatalogService(Plugin plugin, IFramework framework, IPluginLog log)
     {
@@ -85,6 +88,7 @@ public sealed class CatalogService : IDisposable
         _framework = framework;
         _log = log;
         _cart = plugin.Config.Cart.Select(c => (c.RecipeId, c.Crafts)).Where(c => c.Crafts > 0).ToList();
+        Materials = new MaterialCart(plugin.Config.CartMaterials.Select(m => new ExtraMaterial(m.ItemId, m.Quantity)), OnMaterialsChanged);
         _worker = Task.Run(RunAsync, _cts.Token);
         _priceTimer = new Timer(_ => { lock (_lock) _priceDirty = true; Poke(); }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
@@ -93,11 +97,17 @@ public sealed class CatalogService : IDisposable
 
     public CatalogSnapshot Snapshot => _snapshot;
     public CatalogView View => _view;
+    /// <summary>The Materials page's full list; <c>null</c> until the first pass has built it. Never changes after that.</summary>
+    public IReadOnlyList<MaterialRow>? MaterialRows => _materialRows;
+    /// <summary>The cart's materials without a recipe.</summary>
+    public MaterialCart Materials { get; }
     /// <summary>One line for the status bar: "computing...", "ready (n rows)", or the last failure.</summary>
     public string Status => _status;
     public string? LastError => _lastError;
     /// <summary>The best-seller market scan while it is unfinished; <c>null</c> when every candidate has a quote.</summary>
     public MarketScan? Scan => _scan;
+    /// <summary>The same for the gathered items of the Materials page.</summary>
+    public MarketScan? GatherScan => _gatherScan;
     public bool Busy { get; private set; }
     public int PriceRequests { get; private set; }
 
@@ -187,6 +197,21 @@ public sealed class CatalogService : IDisposable
         if (changed) Poke();
     }
 
+    /// <summary>Get the market numbers of the gathered items, until called with <c>null</c>; the limits decide how often an item is asked for again. Cheap to call every frame.</summary>
+    public void ScanGathered(GatherScanRequest? request)
+    {
+        if (_scanGathered == request) return;
+        _scanGathered = request;
+        if (request is not null) RefreshPrices();
+    }
+
+    private void OnMaterialsChanged()
+    {
+        PersistCart();
+        RepublishCart();
+        QueueCartPriceRound();
+    }
+
     public IReadOnlyList<(uint RecipeId, int Crafts)> CartLines { get { lock (_lock) return _cart.ToArray(); } }
 
     public void AddToCart(uint recipeId, int crafts)
@@ -221,6 +246,7 @@ public sealed class CatalogService : IDisposable
     public void ClearCart()
     {
         lock (_lock) _cart.Clear();
+        Materials.Clear();
         PersistCart();
         RepublishCart();
     }
@@ -247,7 +273,7 @@ public sealed class CatalogService : IDisposable
                 // Base the swap on whatever is newest right now so a worker publish that landed while we were
                 // building is never reverted; only the cart (and the generation) changes.
                 var cur = _snapshot;
-                _snapshot = cur with { Generation = Interlocked.Increment(ref _generation), Cart = cartSnap.Lines, CartTotals = cartSnap.Totals };
+                _snapshot = cur with { Generation = Interlocked.Increment(ref _generation), Cart = cartSnap.Lines, CartTotals = cartSnap.Totals, CartMaterials = Materials.Items };
             }
         }
         catch (Exception ex)
@@ -288,6 +314,7 @@ public sealed class CatalogService : IDisposable
         List<(uint, int)> copy;
         lock (_lock) copy = _cart.ToList();
         _plugin.Config.Cart = copy.Select(c => new Configuration.CartEntry { RecipeId = c.Item1, Crafts = c.Item2 }).ToList();
+        _plugin.Config.CartMaterials = Materials.Items.Select(m => new Configuration.MaterialEntry { ItemId = m.ItemId, Quantity = m.Quantity }).ToList();
         Plugin.Pi.SavePluginConfig(_plugin.Config);
     }
 
@@ -422,6 +449,7 @@ public sealed class CatalogService : IDisposable
         _status = "computing catalog";
         _graph ??= new RecipeGraph(gd);
         var graph = _graph;
+        _materialRows ??= MaterialList.Build(gd, graph, gd.GatheredItems, gd.NameOrNull);
         var recipeIds = graph.RecipeIds.ToArray();
         var itemIds = new HashSet<uint>();
         foreach (var id in recipeIds) CatalogBuilder.CollectIngredients(graph.Expand(id), itemIds);
@@ -535,7 +563,7 @@ public sealed class CatalogService : IDisposable
         var builder = _builder;
         var graph = _graph;
         if (builder is null || graph is null) return (Array.Empty<CartLine>(), new CartAssessment(EffortTier.Blocked, Array.Empty<RecipeAssessment>(), Array.Empty<IngredientLeaf>()));
-        var totals = builder.Tiering.AssessCart(cart, inv);
+        var totals = builder.Tiering.WithExtras(builder.Tiering.AssessCart(cart, inv), Materials.Items);
         var lines = new List<CartLine>(cart.Count);
         var li = 0;
         foreach (var (recipeId, crafts) in cart)
@@ -557,7 +585,7 @@ public sealed class CatalogService : IDisposable
         lock (_publishLock)
         {
             _snapshot = new CatalogSnapshot(Interlocked.Increment(ref _generation), list, new Dictionary<uint, CatalogRow>(_rows), tierCounts, notCrafted,
-                jobs, cart, totals, loggedIn, _plugin.Inventory.Degraded, retainers, priced, DateTime.Now, duration);
+                jobs, cart, totals, loggedIn, _plugin.Inventory.Degraded, retainers, priced, DateTime.Now, duration) { CartMaterials = Materials.Items };
         }
     }
 
@@ -581,6 +609,15 @@ public sealed class CatalogService : IDisposable
         var prices = _plugin.Prices;
         if (string.IsNullOrEmpty(prices.Scope) || _graph is null || _snapshot.Generation == 0) return;
 
+        // The page in front first: the recipe view behind the Materials page can wait.
+        if (_scanGathered is { } gather && _materialRows is { } materials)
+        {
+            var jobs = _snapshot.Jobs;
+            // Nodes before fishing holes: there are three times as many fish, and few of them sell.
+            var gathered = materials.Where(m => GatherSales.Counts(m) && gd.IsMarketable(m.ItemId) && (gather.AboveLevel || GatherSales.InLevelRange(m, jobs)))
+                .OrderBy(m => m.Group).Select(m => m.ItemId).ToList();
+            if (!await ScanAsync(gathered, gather.MinSoldPerDay, gather.MaxStockDays, s => _gatherScan = s, () => _scanGathered == gather, ct).ConfigureAwait(false)) return;
+        }
         if (_view.Request.Tab == CatalogTab.Undersupplied && !await ScanMarketAsync(ct).ConfigureAwait(false)) return;
 
         var seen = new HashSet<uint>();
@@ -592,6 +629,7 @@ public sealed class CatalogService : IDisposable
             HashSet<uint> pinned;
             List<(uint RecipeId, int Crafts)> cart;
             lock (_lock) { pinned = new HashSet<uint>(_pinned); cart = _cart.ToList(); }
+            wanted.UnionWith(Materials.Items.Select(m => m.ItemId));
             foreach (var row in view.Rows.Take(PriceWindow)) AddRowItems(row, wanted);
             foreach (var id in pinned) if (snap.ByRecipe.TryGetValue(id, out var r)) AddRowItems(r, wanted);
             foreach (var (id, _) in cart) if (snap.ByRecipe.TryGetValue(id, out var r)) AddRowItems(r, wanted);
@@ -636,30 +674,37 @@ public sealed class CatalogService : IDisposable
         return changed;
     }
 
-    /// <summary>
-    /// Quote every recipe result the best-seller view may list, a step at a time, showing hits as they are found.
-    /// Returns <c>false</c> when another request came in (the rest is picked up on a later pass) or the market did not
-    /// answer (the one-minute price timer tries again).
-    /// </summary>
-    private async Task<bool> ScanMarketAsync(CancellationToken ct)
+    /// <summary>Look through every recipe result the best-seller view may list.</summary>
+    private Task<bool> ScanMarketAsync(CancellationToken ct)
     {
-        var gd = _plugin.GameData!;
-        var prices = _plugin.Prices;
         var request = _view.Request;
         var start = _snapshot;
         var all = start.Rows.Where(r => r.Marketable && ViewBuilder.InLevelRange(r, request, start)).Select(r => r.ResultItemId).Distinct().ToList();
+        return ScanAsync(all, request.UndersuppliedMinVelocity, request.UndersuppliedMaxStockDays, s => _scan = s, () => true, ct);
+    }
+
+    /// <summary>
+    /// Get the market numbers of <paramref name="all"/>, a step at a time, so hits show as they are found. Returns <c>false</c> when another
+    /// request came in (the rest is picked up on a later pass) or the market did not answer (the one-minute price timer
+    /// tries again). <paramref name="report"/> gets the progress, and <c>null</c> once nothing is left or it is no longer <paramref name="wanted"/>.
+    /// </summary>
+    private async Task<bool> ScanAsync(IReadOnlyList<uint> all, double minSoldPerDay, double maxStockDays, Action<MarketScan?> report, Func<bool> wanted, CancellationToken ct)
+    {
+        var gd = _plugin.GameData!;
+        var prices = _plugin.Prices;
         // Universalis' own marketable list is known after its first answer; an id it does not have would stay unquoted forever.
-        bool Open(uint id) => gd.IsMarketable(id) && prices.IsMarketable(id) != false && prices.NeedsScan(id);
+        bool Open(uint id) => gd.IsMarketable(id) && prices.IsMarketable(id) != false && prices.NeedsScan(id, minSoldPerDay, maxStockDays);
         while (true)
         {
             var left = all.Where(Open).ToList();
-            if (left.Count == 0) { _scan = null; return true; }
-            _scan = new MarketScan(all.Count - left.Count, all.Count, false);
-            _status = $"checking the market: {_scan.Done:N0} of {_scan.Total:N0} items";
+            if (left.Count == 0 || !wanted()) { report(null); return true; }
+            var scan = new MarketScan(all.Count - left.Count, all.Count, false);
+            report(scan);
+            _status = $"checking the market: {scan.Done:N0} of {scan.Total:N0} items";
             var step = left.Take(ScanStep).ToList();
-            var primed = await prices.PrimeAsync(step, ct).ConfigureAwait(false);
+            var primed = await prices.PrimeSellersAsync(step, minSoldPerDay, maxStockDays, ct).ConfigureAwait(false);
             PriceRequests = prices.RequestsMade;
-            if (primed == 0 && step.Any(Open)) { _scan = _scan with { Failed = true }; return false; }
+            if (primed == 0 && step.Any(Open)) { report(scan with { Failed = true }); return false; }
             RefineRows(_snapshot, new HashSet<uint>(step), ct);
             BuildView();
             lock (_lock) if (_fullDirty || _countsDirty || _viewDirty) return false;

@@ -36,6 +36,7 @@ public sealed partial class MainWindow : Window
         new("catalog.all", "All recipes", "Every recipe the character can craft. Pick a type, search by name, or sort by a column.", "all recipes search craft item type food medicine weapons armor accessories tools materials housing", Section.Catalog, CatalogTab.All),
         new("catalog.log", "Not crafted yet", "Recipes the crafting log does not show as crafted, cheapest materials first.", "log completion first craft missing not crafted", Section.Catalog, CatalogTab.LogCompletion),
         new("catalog.under", "Best sellers", "Craftable items that sell every day at a profit and whose stock on the market runs out soon.", "best sellers undersupplied sell stock velocity market profit", Section.Catalog, CatalogTab.Undersupplied),
+        new("catalog.materials", "Materials", "What mining, botany and fishing bring in, with market prices. Added to the same cart as the recipes.", "materials gather sell price mining botany fishing ore log crystal shard", Section.Catalog, CatalogTab.Materials),
         new("cart", "Cart & materials", "Adjust craft counts, inspect the shared missing-material ledger, and dispatch the plan.", "cart materials missing dispatch teamcraft", Section.Cart, CatalogTab.All),
         new("run", "Current run", "Watch each dispatch step, resolve blocked shopping, resume, or copy the full report.", "run dispatch steps blocked resume report stop", Section.Run, CatalogTab.All),
         new("settings", "Settings", "Inventory sources, prices, catalog thresholds, dispatch behavior and integrations.", "settings inventory prices sources knightshopper artisan lifestream retainers", Section.Settings, CatalogTab.All),
@@ -47,6 +48,7 @@ public sealed partial class MainWindow : Window
     private CatalogTab _tab = CatalogTab.All;
     private uint _jobFilter;
     private readonly ItemTypeFilter _types = new();
+    private readonly MaterialsPage _materials;
     private bool _hqOnly;
     private float _minVelocity;
     private bool _hideUntradeable;
@@ -61,6 +63,7 @@ public sealed partial class MainWindow : Window
     {
         _plugin = plugin;
         _table = new CatalogTable(plugin);
+        _materials = new MaterialsPage(plugin);
         _tree = new IngredientTree(plugin);
         _cart = new CartPanel(plugin, this);
         _settings = new SettingsTab(plugin);
@@ -110,6 +113,7 @@ public sealed partial class MainWindow : Window
             var (state, action, reason) = OverallState(snap);
             ImGui.SetCursorPos(Vector2.Zero);
             var y = DrawTopBar(winPos, winSize.X, gutter, state);
+            svc.ScanGathered(_section == Section.Catalog && _tab == CatalogTab.Materials ? _materials.Scan : null);
             if (_section == Section.Catalog)
             {
                 // The view row names the page already, so the catalog has no header of its own.
@@ -199,6 +203,8 @@ public sealed partial class MainWindow : Window
 
     private void PushRequest(CatalogService svc)
     {
+        if (_tab == CatalogTab.Materials)
+            return;   // not a view of the recipes: the worker keeps the last one
         svc.Request(new ViewRequest(_tab, _jobFilter, _hqOnly, _minVelocity, _hideUntradeable, _search, _sort, _descending,
             _plugin.Config.UndersuppliedMinVelocity, _plugin.Config.UndersuppliedMaxStockDays, _plugin.Config.ShowAboveLevel, _plugin.Config.HideLossMakers, _types.Group, _types.ItemType, _types.Wearer));
     }
@@ -206,7 +212,7 @@ public sealed partial class MainWindow : Window
     private void OnTabChanged(CatalogTab tab)
     {
         _tab = tab;
-        if (_sortTab == tab)
+        if (_sortTab == tab || tab == CatalogTab.Materials)
             return;
         _sort = ViewRequest.DefaultSort(tab);
         _descending = ViewRequest.DefaultDescending(tab);
@@ -236,11 +242,11 @@ public sealed partial class MainWindow : Window
             return (UiState.Running, _tab == CatalogTab.Undersupplied && _plugin.Catalog.Scan is not null ? "checking the market" : "computing the catalog", null);
         if (_plugin.Catalog.LastError is { } error)
             return (UiState.Failed, "catalog failed", error);
-        if (_section == Section.Cart && snap.Cart.Count == 0)
-            return (UiState.Empty, "cart is empty", "add a recipe from the Catalog");
+        if (_section == Section.Cart && snap.CartCount == 0)
+            return (UiState.Empty, "cart is empty", "add recipes or materials from the Catalog");
         if (_section == Section.Run && run.State == RunState.Idle)
             return (UiState.Idle, "no run yet", "dispatch a cart to begin");
-        if (_section == Section.Catalog && _plugin.Catalog.View.Generation == snap.Generation && _plugin.Catalog.View.Rows.Count == 0)
+        if (_section == Section.Catalog && _tab != CatalogTab.Materials && _plugin.Catalog.View.Generation == snap.Generation && _plugin.Catalog.View.Rows.Count == 0)
             return (UiState.Empty, "no recipes match", "change the search or the filters");
         return (UiState.Ready, _section switch
         {
@@ -256,9 +262,9 @@ public sealed partial class MainWindow : Window
         switch (_section)
         {
             case Section.Catalog:
-                return $"{_plugin.Catalog.View.Rows.Count:N0} recipes · {snap.Cart.Count} in cart";
+                return $"{(_tab == CatalogTab.Materials ? $"{_materials.Count:N0} materials" : $"{_plugin.Catalog.View.Rows.Count:N0} recipes")} · {snap.CartCount} in cart";
             case Section.Cart:
-                return $"{snap.Cart.Count} recipes · {snap.CartTotals.Missing.Count()} missing";
+                return $"{snap.CartCount} in cart · {snap.CartTotals.Missing.Count()} missing";
             case Section.Run:
                 if (run.State == RunState.Idle)
                     return "no run";
@@ -279,7 +285,7 @@ public sealed partial class MainWindow : Window
         var scope = MarketScope;
         return _section switch
         {
-            Section.Cart => snap.Cart.Count == 0 ? "add from the Catalog" : snap.CartTotals.Missing.Any() ? "materials missing" : "materials ready",
+            Section.Cart => snap.CartCount == 0 ? "add from the Catalog" : snap.CartTotals.Missing.Any() ? "materials missing" : "materials ready",
             Section.Run => run.State == RunState.Idle ? "" : scope,
             Section.Settings => scope,
             _ => "",
@@ -552,7 +558,7 @@ public sealed partial class MainWindow : Window
             : _section == Section.Run && run.CanResume
                 ? "Resume"
                 : _section == Section.Cart
-                    ? snap.Cart.Count > 0 ? "Dispatch cart" : "Browse catalog"
+                    ? snap.CartCount > 0 ? "Dispatch cart" : "Browse catalog"
                     : "Open cart";
         var narrow = winSize.X < 620;
         var inner = winSize.X - (2 * gutter);
@@ -597,7 +603,7 @@ public sealed partial class MainWindow : Window
         {
             if (_section == Section.Run && run.CanResume)
                 _plugin.Dispatch.Resume();
-            else if (_section == Section.Cart && snap.Cart.Count > 0)
+            else if (_section == Section.Cart && snap.CartCount > 0)
                 _plugin.Dispatch.DispatchCart();
             else if (_section == Section.Cart)
                 OpenCatalog();

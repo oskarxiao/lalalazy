@@ -190,6 +190,32 @@ internal static class Program
             x.P.Catalog.Status = "checking the market: 2,500 of 9,499 items";
         });
 
+        // Raw materials: one selected and already in the cart; at the smallest window the card is below the table.
+        yield return new("materials", DefaultWidth, DefaultHeight, x => MaterialsPage(x));
+        yield return new("materials-760x1000", MinWidth, 1000, x => MaterialsPage(x)) { GameOnly = true };
+
+        // The gathered best sellers, and the page while the market is still being asked.
+        yield return new("materials-sellers", DefaultWidth, DefaultHeight, x => MaterialsPage(x, sellers: true));
+        yield return new("materials-sellers-760x1000", MinWidth, 1000, x =>
+        {
+            MaterialsPage(x, sellers: true);
+            x.P.Catalog.GatherScan = new MarketScan(500, 2104, false);
+        }) { GameOnly = true };
+
+        // A cart of recipes and materials, and one of materials only.
+        yield return new("cart-with-materials", DefaultWidth, DefaultHeight, x =>
+        {
+            CartPopulated(x);
+            WithMaterials(x);
+        });
+        yield return new("cart-materials-only", DefaultWidth, DefaultHeight, x =>
+        {
+            Logged(x);
+            x.Section("Cart");
+            Publish(x, CatalogTab.All, x.C.Rows, null, withCart: false);
+            WithMaterials(x);
+        });
+
         // Empty filter result with the page search open on the top bar.
         yield return new("catalog-no-match-page-search", DefaultWidth, DefaultHeight, x =>
         {
@@ -289,6 +315,39 @@ internal static class Program
         Types(x).Select(group, type);
         x.P.GameData!.TypeNames[49] = "Metal";
         Publish(x, CatalogTab.All, x.C.Rows.Where(r => names.Any(n => r.Name.Contains(n, StringComparison.Ordinal))), null);
+    }
+
+    private static void WithMaterials(Ctx x)
+    {
+        x.P.Catalog.Materials.Set(Fixtures.Item("Titanium Ore"), 99);
+        x.P.Catalog.Materials.Set(Fixtures.Item("Fire Shard"), 2000);
+        x.P.Catalog.Snapshot = x.P.Catalog.Snapshot with { CartMaterials = x.P.Catalog.Materials.Items };
+    }
+
+    private static void MaterialsPage(Ctx x, bool sellers = false)
+    {
+        CatalogNow(x);
+        var specs = new (string Name, MaterialGroup Group, string Source, int Level, int UsedIn, int Owned)[]
+        {
+            ("Claro Walnut Log", MaterialGroup.Botany, "timed node", 100, 14, 12), ("Aurum Regis Sand", MaterialGroup.Mining, "timed node", 90, 3, 1),
+            ("Titanium Ore", MaterialGroup.Mining, "node", 58, 41, 30), ("Hardsilver Ore", MaterialGroup.Mining, "node", 55, 22, 118),
+            ("Fire Shard", MaterialGroup.Mining, "node", 1, 2210, 4031), ("Hammerhead Shark", MaterialGroup.Fishing, "fishing", 0, 2, 0),
+            ("White Oak Branch", MaterialGroup.Botany, "node", 60, 0, 0), ("Thavnairian Onion", MaterialGroup.Botany, "node", 50, 3, 12),
+        };
+        x.P.Catalog.MaterialRows = specs.Select(s => new MaterialRow(Fixtures.Item(s.Name), s.Name, s.Group, s.Source, s.Level, s.UsedIn, s.Name == "Thavnairian Onion")).ToList();
+        foreach (var s in specs)
+            x.P.Inventory.Owned[Fixtures.Item(s.Name)] = s.Owned;
+        foreach (var (name, price, sold, units) in new (string, long, double, int)[]
+        {
+            ("Claro Walnut Log", 1450, 212.4, 380), ("Titanium Ore", 54, 640, 1210), ("Hardsilver Ore", 31, 88, 4100), ("Fire Shard", 3, 21000, 60000),
+            ("Hammerhead Shark", 12800, 4.2, 9), ("Aurum Regis Sand", 2310, 0.5, 74), ("White Oak Branch", 50000, 0, 1), ("Thavnairian Onion", 11, 40, 20),
+        })
+            x.P.Prices.Quotes[Fixtures.Item(name)] = new PriceQuote(Fixtures.Item(name), price, null, null, null, price, null, sold, 0, 12, null, units);
+        WithMaterials(x);
+        x.Field("_tab", CatalogTab.Materials);
+        var page = (LazyCrafter.UI.MaterialsPage)typeof(MainWindow).GetField("_materials", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(x.W)!;
+        page.BestSellers = sellers;
+        page.Select(Fixtures.Item("Titanium Ore"));
     }
 
     private static void CartPopulated(Ctx x)

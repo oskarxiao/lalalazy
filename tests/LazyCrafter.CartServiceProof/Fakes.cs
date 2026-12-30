@@ -165,7 +165,8 @@ namespace LazyCrafter.Adapters
         public PriceQuote? Get(uint id) => owner.Prices.Get(id);
         public bool IsStale(uint id) => owner.Prices.IsStale(id);
         public int RequestsMade => 0;
-        public bool NeedsScan(uint id) => owner.Prices.Get(id) is null;
+        public bool NeedsScan(uint id, double minSoldPerDay, double maxStockDays) => owner.Prices.Get(id) is null;
+        public Task<int> PrimeSellersAsync(IEnumerable<uint> itemIds, double minSoldPerDay, double maxStockDays, CancellationToken ct = default) => PrimeAsync(itemIds, ct);
         public bool? IsMarketable(uint id) => owner.Prices.Primes.Count == 0 ? null : !owner.Prices.NotOnMarket.Contains(id);
         public Task<int> PrimeAsync(IEnumerable<uint> itemIds, CancellationToken ct = default) => Task.FromResult(owner.Prices.Prime(itemIds.ToList()));
     }
@@ -182,18 +183,21 @@ namespace LazyCrafter.Adapters
 
         public string ItemName(uint itemId) => $"#{itemId}";
         public bool CanBeHq(uint itemId) => false;
+        public IEnumerable<uint> GatheredItems => [990_010, 990_020, 990_021];
+        public string? NameOrNull(uint itemId) => ItemName(itemId);
         public uint ItemType(uint itemId) => 0;
         public ulong Wearers(uint itemId) => 0;
         public (int Item, int Equip) ItemLevels(uint itemId) => default;
         public bool IsDesynthable(uint itemId) => false;
         public string JobAbbr(uint jobId) => jobId.ToString();
         public IEnumerable<RecipeRow> Recipes() => _data.Recipes();
-        public bool IsGilVendor(uint itemId, out uint gil) => _data.IsGilVendor(itemId, out gil);
+        public bool IsGilVendor(uint itemId, out uint gil) { if (itemId != 990_021) return _data.IsGilVendor(itemId, out gil); gil = 5; return true; }
         public bool IsSpecialShop(uint itemId) => _data.IsSpecialShop(itemId);
-        public GatherInfo? Gather(uint itemId) => _data.Gather(itemId);
+        /// <summary>990_010 and up: nodes of a miner the fake character does not have; 990_021 is sold by a vendor too.</summary>
+        public GatherInfo? Gather(uint itemId) => itemId >= 990_000 ? new GatherInfo(16, 50, NodeType.Regular, false, false) : _data.Gather(itemId);
         public bool IsFish(uint itemId) => _data.IsFish(itemId);
         public IEnumerable<VentureRow> Ventures() => _data.Ventures();
-        public bool IsMarketable(uint itemId) => _data.IsMarketable(itemId);
+        public bool IsMarketable(uint itemId) => itemId >= 990_000 || _data.IsMarketable(itemId);
         public bool IsDrop(uint itemId) => _data.IsDrop(itemId);
         public CollectableInfo? Collectable(uint itemId) => _data.Collectable(itemId);
         public IReadOnlyList<DesynthResult> Desynth(uint itemId) => _data.Desynth(itemId);
@@ -209,6 +213,8 @@ namespace LazyCrafter
         public RevenueBasis RevenueBasis { get; set; } = RevenueBasis.MinListing;
         public List<CartEntry> Cart { get; set; } = new();
         public sealed class CartEntry { public uint RecipeId; public int Crafts; }
+        public List<MaterialEntry> CartMaterials { get; set; } = new();
+        public sealed class MaterialEntry { public uint ItemId; public int Quantity; }
 
         // The real config persists through the plugin interface; the harness records saves so a test can
         // assert the cart survives a "restart".

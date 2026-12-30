@@ -29,6 +29,10 @@ public sealed class CartPanel
             text.Append("ARC ventures: ").AppendJoin(", ", plan.Ventures.Select(item => $"{Name(item.ItemId)} x{item.Quantity} ({item.Match.Retainer.Name})")).Append('\n');
         if (plan.Gathers.Count > 0)
             text.Append("GBR gather: ").AppendJoin(", ", plan.Gathers.Select(item => $"{Name(item.ItemId)} x{item.Quantity}")).Append('\n');
+        if (plan.Catches.Count > 0)
+            text.Append("WahTools catch: ").AppendJoin(", ", plan.Catches.Select(item => $"{Name(item.ItemId)} x{item.Quantity}")).Append('\n');
+        if (plan.Hunts.Count > 0)
+            text.Append("WahTools hunt: ").AppendJoin(", ", plan.Hunts.Select(item => $"{Name(item.ItemId)} x{item.Quantity}")).Append('\n');
         if (plan.Crafts.Count > 0)
             text.Append("Artisan crafts: ").AppendJoin(", ", plan.Crafts.Select(item => $"{Name(item.ResultItemId)} x{item.Crafts}{(item.AfterGather ? "*" : "")}")).Append('\n');
         if (plan.Vendor.Count > 0)
@@ -55,25 +59,32 @@ public sealed class CartPanel
         var dataFailed = _plugin.GameData is null && _plugin.GameDataLoad.IsCompleted;
 
         CrafterChrome.DrawStatCards(
-            new CrafterChrome.Stat("Cart lines", cart.Count.ToString(), null,
-                cart.Count == 0 ? "No recipes selected" : $"{cart.Sum(line => line.Crafts):N0} total crafts", null),
+            new CrafterChrome.Stat("Cart lines", snap.CartCount.ToString(), null,
+                snap.CartCount == 0 ? "Nothing selected" : $"{cart.Sum(line => line.Crafts):N0} total crafts"
+                    + (snap.CartMaterials.Count == 0 ? "" : $" · {snap.CartMaterials.Count} material{(snap.CartMaterials.Count == 1 ? "" : "s")}"), null),
             new CrafterChrome.Stat("Missing materials", dataFailed && cart.Count == 0 ? "—" : missingCount.ToString(), null,
                 dataFailed && cart.Count == 0 ? "Unknown until game data loads" : missingCount == 0 ? "Every material is accounted for" : "Listed below with their sources", null),
             new CrafterChrome.Stat("Estimated cash cost", hasEstimate ? (complete ? "" : ">") + Fmt.Gil(cashCost) : "—", null,
                 !hasEstimate ? "No prices available yet" : complete ? "Estimate is complete" : "Lower bound; some unpriced", null));
 
-        if (cart.Count == 0)
+        if (snap.CartCount == 0)
         {
             CrafterChrome.Card("cart_empty", () =>
             {
                 CrafterChrome.Section("Build a cart from the Catalog");
-                CrafterChrome.EmptyState("Your cart is empty", "Select a recipe in the Catalog, choose a quantity, then use Add to cart. The saved cart and all dispatch actions remain here.");
+                CrafterChrome.EmptyState("Your cart is empty", "Select a recipe or a material in the Catalog, choose a quantity, then use Add to cart. The saved cart and all dispatch actions remain here.");
             }, minHeight: 240);
             return;
         }
 
         DrawToolbar(snap);
-        CrafterChrome.Columns("cart", () => CrafterChrome.Card("cart_lines", () => DrawCartLines(snap), fill: true),
+        CrafterChrome.Columns("cart", () => CrafterChrome.Card("cart_lines", () =>
+            {
+                if (snap.Cart.Count > 0)
+                    DrawCartLines(snap);
+                if (snap.CartMaterials.Count > 0)
+                    DrawMaterialLines(snap);
+            }, fill: true),
             () => CrafterChrome.Card("cart_missing", () => DrawMissing(snap), fill: true), railFraction: 0.5f);
     }
 
@@ -114,7 +125,8 @@ public sealed class CartPanel
         if (CrafterChrome.Button("export", "Export to TeamCraft"))
         {
             var link = TeamcraftExport.Link(snap.Cart.Where(line => line.Row is not null)
-                .Select(line => new TeamcraftExport.Line(line.Row!.ResultItemId, line.RecipeId, line.Crafts * line.Row.ResultAmount)));
+                .Select(line => new TeamcraftExport.Line(line.Row!.ResultItemId, line.RecipeId, line.Crafts * line.Row.ResultAmount))
+                .Concat(snap.CartMaterials.Select(item => new TeamcraftExport.Line(item.ItemId, null, item.Quantity))));
             if (link is not null)
             {
                 ImGui.SetClipboardText(link);
@@ -197,19 +209,58 @@ public sealed class CartPanel
             else
                 CellText("-", Theme.TextSecondary, true);
             ImGui.TableNextColumn();
-            var removeWidth = CrafterChrome.SmallButtonWidth("×");
-            var removeHeight = CrafterChrome.LineHeight(Theme.SecondaryScale) + (3 * Theme.Unit);
-            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + MathF.Max(0, (ImGui.GetContentRegionAvail().X - removeWidth) / 2f));
-            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + ((CrafterChrome.ControlHeight - removeHeight) / 2f));
-            if (CrafterChrome.SmallButton("remove", "×"))
+            if (RemoveButton("Remove this recipe from the cart."))
                 _plugin.Catalog.RemoveFromCart(line.RecipeId);
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Remove this recipe from the cart.");
             ImGui.PopID();
         }
         ImGui.PopStyleVar();
         ImGui.PopTextWrapPos();
         ImGui.EndTable();
+    }
+
+    /// <summary>Materials without a recipe. Laid out like the recipe lines above them, without a cost: most are gathered.</summary>
+    private void DrawMaterialLines(CatalogSnapshot snap)
+    {
+        if (snap.Cart.Count > 0)
+            ImGui.Dummy(new System.Numerics.Vector2(0, 2 * Theme.Unit));
+        CrafterChrome.Section("Materials", "This many more, on top of what you own and what the recipes use.");
+        if (!ImGui.BeginTable("##crafter_cart_materials", 3, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp, new System.Numerics.Vector2(CrafterChrome.Avail(), 0)))
+            return;
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new System.Numerics.Vector2(Theme.Unit, Theme.Unit));
+        ImGui.TableSetupColumn("Material", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("More", ImGuiTableColumnFlags.WidthFixed, (3 * CrafterChrome.ControlHeight) + 24);
+        ImGui.TableSetupColumn("##remove", ImGuiTableColumnFlags.WidthFixed, CrafterChrome.ControlHeight);
+        CrafterChrome.HeadersRow(["Material", "More", "##remove"]);
+        foreach (var item in snap.CartMaterials)
+        {
+            ImGui.TableNextRow();
+            ImGui.PushID((int)item.ItemId);
+            ImGui.TableNextColumn();
+            CellText(_plugin.GameData?.ItemName(item.ItemId) ?? $"#{item.ItemId}", Theme.TextPrimary);
+            ImGui.TableNextColumn();
+            var quantity = item.Quantity;
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.InputInt("##quantity", ref quantity, 1, 10) && quantity != item.Quantity)
+                _plugin.Catalog.Materials.Set(item.ItemId, quantity);
+            ImGui.TableNextColumn();
+            if (RemoveButton("Remove this material from the cart."))
+                _plugin.Catalog.Materials.Set(item.ItemId, 0);
+            ImGui.PopID();
+        }
+        ImGui.PopStyleVar();
+        ImGui.EndTable();
+    }
+
+    private static bool RemoveButton(string tooltip)
+    {
+        var width = CrafterChrome.SmallButtonWidth("×");
+        var height = CrafterChrome.LineHeight(Theme.SecondaryScale) + (3 * Theme.Unit);
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + MathF.Max(0, (ImGui.GetContentRegionAvail().X - width) / 2f));
+        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + ((CrafterChrome.ControlHeight - height) / 2f));
+        var clicked = CrafterChrome.SmallButton("remove", "×");
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(tooltip);
+        return clicked;
     }
 
     /// <summary>One line of cell text centred in a control-height row (drawn directly, so a framed neighbour cannot shift it).</summary>

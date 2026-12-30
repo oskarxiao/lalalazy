@@ -130,7 +130,7 @@ public sealed class SettingsTab
     private void DrawCatalogSettings()
     {
         var cfg = _plugin.Config;
-        CrafterChrome.Section("Catalog thresholds", "Which recipes are listed, and what counts as a best seller.");
+        CrafterChrome.Section("Catalog thresholds", "Which recipes are listed, and what counts as a best seller, crafted or gathered.");
         Setting("Show recipes above the current job level or for locked jobs", () => cfg.ShowAboveLevel, value => cfg.ShowAboveLevel = value);
         var minimumVelocity = cfg.UndersuppliedMinVelocity;
         CrafterChrome.FieldLabel("Best sellers: minimum sales per day");

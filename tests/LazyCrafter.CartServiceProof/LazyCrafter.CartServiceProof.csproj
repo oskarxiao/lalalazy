@@ -19,6 +19,7 @@
     <Compile Include="..\..\src\LazyCrafter\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\..\src\LazyCrafter\Catalog\CatalogService.cs" Link="Catalog\CatalogService.cs" />
     <Compile Include="..\..\src\LazyCrafter\Catalog\CatalogRow.cs" Link="Catalog\CatalogRow.cs" />
+    <Compile Include="..\..\src\LazyCrafter\Catalog\MaterialCart.cs" Link="Catalog\MaterialCart.cs" />
     <Compile Include="..\..\src\LazyCrafter\Catalog\CatalogView.cs" Link="Catalog\CatalogView.cs" />
     <Compile Include="..\..\src\LazyCrafter\Catalog\CatalogBuilder.cs" Link="Catalog\CatalogBuilder.cs" />
     <!-- Fakes for everything Dalamud-facing CatalogService touches. The file defines them with the

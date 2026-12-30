@@ -225,6 +225,16 @@ public sealed class Configuration : IPluginConfiguration
         public int Crafts { get; set; }
     }
 
+    /// <summary>Materials put in the cart without a recipe: this many more of each.</summary>
+    public List<MaterialEntry> CartMaterials { get; set; } = new();
+
+    [Serializable]
+    public sealed class MaterialEntry
+    {
+        public uint ItemId { get; set; }
+        public int Quantity { get; set; }
+    }
+
     public bool IsSourceEnabled(InventorySource source) =>
         EnabledSources.TryGetValue(source.ToString(), out var on) ? on : InventorySources.DefaultFor(source);
 

@@ -67,6 +67,12 @@ public sealed record CatalogSnapshot(
         new CartAssessment(EffortTier.Now, Array.Empty<RecipeAssessment>(), Array.Empty<IngredientLeaf>()),
         false, false, 0, 0, DateTime.MinValue, TimeSpan.Zero);
 
+    /// <summary>Materials in the cart without a recipe; their demand is part of <see cref="CartTotals"/>.</summary>
+    public IReadOnlyList<ExtraMaterial> CartMaterials { get; init; } = [];
+
+    /// <summary>Everything in the cart: recipes and single materials.</summary>
+    public int CartCount => Cart.Count + CartMaterials.Count;
+
     public int Count(EffortTier tier) => TierCounts.TryGetValue(tier, out var n) ? n : 0;
     /// <summary>The "Real effort" bucket shows tier 3 and Blocked together (Scope §3.2: they don't vanish).</summary>
     public int RealEffortCount => Count(EffortTier.RealEffort) + Count(EffortTier.Blocked);

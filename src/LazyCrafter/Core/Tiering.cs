@@ -136,6 +136,35 @@ public sealed class Tiering
             }).ToArray());
     }
 
+    /// <summary>
+    /// The cart plus materials asked for by themselves (<see cref="ExtraMaterials"/>): each adds its quantity to the
+    /// item's total need and nothing to its stock, and the item's sources are classified for the sum. The recipe lines
+    /// stay as they are, so a craft whose own materials are in the bags is not held back by an extra that is not.
+    /// </summary>
+    public CartAssessment WithExtras(CartAssessment cart, IEnumerable<ExtraMaterial> extras)
+    {
+        var totals = cart.Totals.ToList();
+        var worst = cart.Tier;
+        foreach (var (itemId, quantity) in extras)
+        {
+            if (quantity <= 0) continue;
+            var at = totals.FindIndex(t => t.ItemId == itemId);
+            var (need, have) = at < 0 ? (0, 0) : (totals[at].Need, totals[at].Have);
+            need = checked(need + quantity);
+            var sources = _classifier.Classify(itemId, need, have);
+            var tier = sources.Min(TierOf);
+            if (at < 0)
+                totals.Add(new IngredientLeaf(itemId, need, have, sources, tier));
+            else
+            {
+                if (totals[at].Tier > tier) tier = totals[at].Tier;
+                totals[at] = totals[at] with { Need = need, Sources = sources, Tier = tier };
+            }
+            if (tier > worst) worst = tier;
+        }
+        return cart with { Tier = worst, Totals = totals };
+    }
+
     /// <summary>Walks one recipe node for <paramref name="crafts"/> runs; returns the max tier over its ingredients.</summary>
     private EffortTier Walk(RecipeNode node, int crafts, IInventory inv, Dictionary<uint, int> consumed, List<IngredientLeaf> leaves, int depth = 0)
     {

@@ -199,6 +199,62 @@ internal static class UniversalisClientTests
                 return !Needs(30, known) && Needs(61, known) && !Needs(5, "") && Needs(30, "");
             }),
 
+        ("uc: asked for one item, the market answers with the item itself; its stock count is read all the same",
+            () =>
+            {
+                var h = new ScriptedHandler().Route("marketable", Json(200, $"[{Iron}]"))
+                    .Route($"aggregated/Hyperion/{Iron}", Json(200, AggOk))
+                    .Route($"Hyperion/{Iron}", Json(200, """{"itemID":5099,"listingsCount":3,"unitsForSale":120,"lastUploadTime":1700000000000}"""));
+                var (c, _, _, _) = Make(h);
+                c.SetScope("Hyperion", isWorld: false);
+                c.PrimeAsync(new uint[] { Iron }).GetAwaiter().GetResult();
+                return c.Get(Iron) is { ListingsCount: 3, UnitsForSale: 120 };
+            }),
+
+        ("uc: the scan reads price, sales and stock from one quick request, and remembers them across a restart",
+            () =>
+            {
+                var dir = Path.Combine(Path.GetTempPath(), "lcz-uc-" + Guid.NewGuid().ToString("N"));
+                // Average per unit: (10 x 100 + 30 x 200) / 40 = 175, not the 150 of the two prices. Coke is missing: nothing on the market.
+                var h = new ScriptedHandler().Route("marketable", Json(200, $"[{Iron},{Coke}]"))
+                    .Route($"Hyperion/{Iron},{Coke}", Json(200, """{"items":{"5099":{"listingsCount":2,"unitsForSale":12,"nqSaleVelocity":10,"hqSaleVelocity":0,"minPriceNQ":180,"minPriceHQ":0,"recentHistory":[{"hq":false,"pricePerUnit":100,"quantity":10},{"hq":false,"pricePerUnit":200,"quantity":30}]}}}"""));
+                var (c, _, _, _) = Make(h, dir);
+                c.SetScope("Hyperion", isWorld: false);
+                var open = c.NeedsScan(Iron, 3, 7) && c.NeedsScan(Coke, 3, 7);
+                var answered = c.PrimeSellersAsync([Iron, Coke], 3, 7).GetAwaiter().GetResult() == 2;
+                bool Known(UniversalisClient x) => !x.NeedsScan(Iron, 3, 7) && !x.NeedsScan(Coke, 3, 7)
+                    && x.LatestQuote(Iron) is { MinListingNq: 180, MinListingHq: null, AvgSaleNq: 175, VelocityNq: 10, UnitsForSale: 12, ListingsCount: 2 } && x.LatestQuote(Coke) is { MinListingNq: null, UnitsForSale: 0 };
+                var known = Known(c) && c.Get(Iron) is { AvgSaleNq: 175 } && h.Paths.Count == 2;
+                c.Dispose();
+                return open && answered && known && Known(Make(new ScriptedHandler(), dir).Client);
+            }),
+
+        ("uc: more sales than fit in the quick answer: the price query has the last word on that item",
+            () =>
+            {
+                var sales = string.Join(",", Enumerable.Repeat("""{"hq":false,"pricePerUnit":100,"quantity":1}""", 100));
+                var h = new ScriptedHandler().Route("marketable", Json(200, $"[{Iron}]"))
+                    .Route($"Hyperion/{Iron}", Json(200, $$"""{"unitsForSale":500,"nqSaleVelocity":25,"minPriceNQ":100,"recentHistory":[{{sales}}]}"""), Json(200, """{"listingsCount":3,"unitsForSale":500}"""))
+                    .Route($"aggregated/Hyperion/{Iron}", Json(200, AggOk));
+                var (c, _, _, _) = Make(h);
+                c.SetScope("Hyperion", isWorld: false);
+                c.PrimeSellersAsync([Iron], 3, 7).GetAwaiter().GetResult();
+                return h.Paths.Count == 4 && c.Get(Iron) is { VelocityNq: 2, UnitsForSale: 500 } && c.LatestQuote(Iron)!.VelocityNq == 2 && !c.NeedsScan(Iron, 3, 7);
+            }),
+
+        ("uc: a scan the market does not answer leaves everything open, and a new scope forgets the checks",
+            () =>
+            {
+                var h = new ScriptedHandler().Route("marketable", Json(200, $"[{Iron}]"))
+                    .Route($"Hyperion/{Iron}", Json(400, ""), Json(200, """{"unitsForSale":1,"nqSaleVelocity":0,"hqSaleVelocity":0}"""));
+                var (c, _, _, _) = Make(h);
+                c.SetScope("Hyperion", isWorld: false);
+                var silent = c.PrimeSellersAsync([Iron], 3, 7).GetAwaiter().GetResult() == 0 && c.NeedsScan(Iron, 3, 7);
+                var ruledOut = c.PrimeSellersAsync([Iron], 3, 7).GetAwaiter().GetResult() == 1 && !c.NeedsScan(Iron, 3, 7);
+                c.SetScope("Crystal", isWorld: false);
+                return silent && ruledOut && c.NeedsScan(Iron, 3, 7);
+            }),
+
         ("uc: the disk-cache load line logs at Debug, not Warning",
             () =>
             {

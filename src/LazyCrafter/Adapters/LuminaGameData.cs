@@ -36,6 +36,7 @@ public sealed class LuminaGameData : IGameData
     private readonly Dictionary<uint, string> _plurals = new();
     private readonly HashSet<uint> _desynthable = new();
     private readonly HashSet<uint> _canBeHq = new();
+    private readonly HashSet<uint> _treasureMaps = new();
     private readonly Dictionary<uint, string> _jobAbbr = new();
     private readonly Dictionary<uint, uint> _itemType = new();         // itemId -> ItemUICategory
     private readonly Dictionary<uint, string> _typeNames = new();
@@ -112,6 +113,13 @@ public sealed class LuminaGameData : IGameData
         _specialShopOffers.TryGetValue(itemId, out var l) ? l : Array.Empty<SpecialShopOffer>();
     public GatherInfo? Gather(uint itemId) => _gather.TryGetValue(itemId, out var g) ? g : null;
     public bool IsFish(uint itemId) => _fish.Contains(itemId);
+    /// <summary>
+    /// Everything a node or a fishing hole gives in quantity. Not treasure maps: one can be had every 18 hours, so
+    /// "50 more" could never finish, and as a best seller they would top the list with sales nobody can serve.
+    /// </summary>
+    public IEnumerable<uint> GatheredItems => _gather.Keys.Concat(_fish).Where(id => !_treasureMaps.Contains(id));
+    /// <summary>The item's name, or null for an id the sheet has no name for.</summary>
+    public string? NameOrNull(uint itemId) => _names.GetValueOrDefault(itemId);
 
     /// <summary>The monsters (BNpcName ids) known to drop <paramref name="itemId"/>; empty when none are known.</summary>
     public IReadOnlyList<uint> MobsFor(uint itemId) => _mobsByItem.TryGetValue(itemId, out var mobs) ? mobs : Array.Empty<uint>();
@@ -183,6 +191,7 @@ public sealed class LuminaGameData : IGameData
             if (item.ItemSearchCategory.RowId > 0 && !item.IsUntradable) _marketable.Add(item.RowId);
             if (item.Desynth > 0) _desynthable.Add(item.RowId);
             if (item.CanBeHq) _canBeHq.Add(item.RowId);
+            if (item.FilterGroup == 18) _treasureMaps.Add(item.RowId);
         }
         foreach (var type in Sheet<ItemUICategory>(data))
         {

@@ -19,5 +19,6 @@
     <Compile Include="..\..\src\LazyCrafter\Adapters\InventorySource.cs" Link="Adapters\InventorySource.cs" />
     <!-- Pure-BCL price client: the retry/log-level contract runs against a scripted HTTP transport. -->
     <Compile Include="..\..\src\LazyCrafter\Adapters\UniversalisClient.cs" Link="Adapters\UniversalisClient.cs" />
+    <Compile Include="..\..\src\LazyCrafter\Adapters\UniversalisClient.Scan.cs" Link="Adapters\UniversalisClient.Scan.cs" />
   </ItemGroup>
 </Project>

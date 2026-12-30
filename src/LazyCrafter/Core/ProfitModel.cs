@@ -101,7 +101,10 @@ public sealed class ProfitModel
         double.IsFinite(velocity) && velocity > 0 ? velocity : 0;
 
     /// <summary>Revenue-side unit price for the result at the configured basis.</summary>
-    private long? Pick(PriceQuote q, bool hq) => Basis switch
+    private long? Pick(PriceQuote q, bool hq) => SellPrice(q, hq, Basis);
+
+    /// <summary>What one unit sells for at the given basis; <c>null</c> when that quality has no such price.</summary>
+    public static long? SellPrice(PriceQuote q, bool hq, RevenueBasis basis) => basis switch
     {
         RevenueBasis.AvgSale => hq ? q.AvgSaleHq : q.AvgSaleNq,
         _ => hq ? Believable(q.MinListingHq, q.AvgSaleHq) : Believable(q.MinListingNq, q.AvgSaleNq),

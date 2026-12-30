@@ -44,7 +44,7 @@ void Show(uint itemId)
 }
 
 // Iron Ore, Maple Log, Black Alumen, Fire Crystal, Hempen Yarn, Potion, Iron Chocobotail Saw (desynth), Lemonette (unspoiled), Berkanan Sap (venture/drop), Rarefied Cedar Longbow (collectable).
-var ids = args.Length > 1 ? args.Skip(1).Select(uint.Parse) : new uint[] { 5111, 5380, 5525, 8, 5333, 4551, 2320, 27835, 36261, 30970 };
+var ids = args.Length > 1 && args[1] != "--scan" ? args.Skip(1).Select(uint.Parse) : new uint[] { 5111, 5380, 5525, 8, 5333, 4551, 2320, 27835, 36261, 30970 };
 foreach (var id in ids) Show(id);
 Console.WriteLine($"craftable collectables by scrip currency: {string.Join(", ", graph.RecipeIds.Select(graph.Row).Select(x => gd.Collectable(x!.ResultItemId)).Where(c => c is not null).GroupBy(c => c!.Currency).Select(g => $"cur{g.Key}={g.Count()}"))}");
 
@@ -189,6 +189,44 @@ using (var uni2 = new UniversalisClient(cacheDir, "probe", Console.WriteLine, _ 
     if (top.Zip(top.Skip(1)).Any(p => p.First.Level < p.Second.Level || (p.First.Level == p.Second.Level && p.First.ItemLevel < p.Second.ItemLevel))) { Console.WriteLine("FAIL: level order does not put the higher item level first"); return 1; }
     if (gear.SelectMany(g => perGroup[g]).Any(r => !r.HasItemLevel)) { Console.WriteLine("FAIL: gear without an item level"); return 1; }
     Console.WriteLine("  item levels: " + string.Join(", ", perGroup.Select(kv => $"{kv.Key} {kv.Value.Count(r => r.HasItemLevel)}/{kv.Value.Count} max {kv.Value.Max(r => r.ItemLevel)}")) + " | top healer armor: " + string.Join(" | ", top.Take(3).Select(r => $"{r.Name} i{r.ItemLevel}")));
+
+    // Optional, live and slower: what the two best-seller scans cost and find. LazyCrafter.Probe <sqpack> --scan [world]
+    if (args.Contains("--scan"))
+    {
+        var world = args.SkipWhile(a => a != "--scan").Skip(1).FirstOrDefault() ?? "Zalera";
+        var dirScan = Path.Combine(cacheDir, "scan");
+        using var market = new UniversalisClient(dirScan, "probe", Console.WriteLine, _ => { });
+        market.SetScope(world, isWorld: true);
+        await market.MarketableAsync();
+        var gatheredIds = MaterialList.Build(gd, graph, gd.GatheredItems, gd.NameOrNull).Where(m => GatherSales.Counts(m) && gd.IsMarketable(m.ItemId)).ToList();
+        async Task Scan(string what, IReadOnlyList<uint> ids, Func<uint, bool> hit)
+        {
+            var (watch, requests) = (System.Diagnostics.Stopwatch.StartNew(), market.RequestsMade);
+            var first = 0L;
+            foreach (var step in ids.Chunk(2000))
+            {
+                await market.PrimeSellersAsync(step, 3, 7);
+                if (first == 0) first = watch.ElapsedMilliseconds;
+            }
+            Console.WriteLine($"  scan {what}: {ids.Count} items, {market.RequestsMade - requests} requests, first results after {first / 1000.0:0.0} s, done after {watch.ElapsedMilliseconds / 1000.0:0.0} s; {ids.Count(id => market.LatestQuote(id) is { MinListingNq: not null } or { AvgSaleNq: not null })} priced, {ids.Count(hit)} best sellers, {ids.Count(id => market.NeedsScan(id, 3, 7))} open");
+        }
+        bool Hit(uint id) => GatherSales.Of(market.LatestQuote(id), RevenueBasis.MinListing, 5) is { } s && GatherSales.IsBestSeller(s, 3, 7);
+        await Scan("gathered", gatheredIds.Select(m => m.ItemId).ToList(), Hit);
+        foreach (var m in gatheredIds.Where(m => Hit(m.ItemId)).OrderByDescending(m => GatherSales.Of(market.LatestQuote(m.ItemId), RevenueBasis.MinListing, 5)!.GilPerDay).Take(8))
+            Console.WriteLine($"    {m.Name} ({m.Group} {m.Level}): {GatherSales.Of(market.LatestQuote(m.ItemId), RevenueBasis.MinListing, 5)}");
+        GatherSale? SaleOf(MaterialRow m) => GatherSales.Of(market.LatestQuote(m.ItemId), RevenueBasis.MinListing, 5);
+        Console.WriteLine("    by price: " + string.Join(" | ", MaterialList.Filter(gatheredIds, MaterialGroup.Any, "", MaterialSort.Price, true, SaleOf).Take(10).Select(m => $"{m.Name} {SaleOf(m)!.Price:N0} ({SaleOf(m)!.SoldPerDay:0.#}/day)")));
+        await Scan("crafted", snap2.Rows.Where(r => r.Marketable).Select(r => r.ResultItemId).Distinct().ToList(), Hit);
+        await Scan("crafted, second time", snap2.Rows.Where(r => r.Marketable).Select(r => r.ResultItemId).Distinct().ToList(), Hit);
+    }
+
+    // The Materials page over the real sheets.
+    var materials = MaterialList.Build(gd, graph, gd.GatheredItems, gd.NameOrNull);
+    Console.WriteLine($"  materials: {materials.Count} (" + string.Join(", ", materials.GroupBy(m => m.Group).OrderBy(g => g.Key).Select(g => $"{g.Key}={g.Count()}")) + "); by source " + string.Join(", ", materials.GroupBy(m => m.Source).Select(g => $"{g.Key}={g.Count()}")) + $"; {materials.Count(m => m.SoldByVendor)} sold by vendors, too");
+    foreach (var g in Enum.GetValues<MaterialGroup>().Skip(1))
+        Console.WriteLine($"    {g}: " + string.Join(" | ", MaterialList.Filter(materials, g, "", MaterialSort.Level, true).Where((_, i) => i % 97 == 0).Take(7).Select(m => $"{m.Name} {m.Level} {m.Source}")));
+    if (materials.Any(m => m.Name.StartsWith("Timeworn ") || graph.IsCraftable(m.ItemId))) { Console.WriteLine("FAIL: treasure maps or crafted items among the materials"); return 1; }
+    if (materials.Any(m => m.Name.StartsWith('#')) || materials.Select(m => m.ItemId).Distinct().Count() != materials.Count || Enum.GetValues<MaterialGroup>().Skip(1).Any(g => materials.All(m => m.Group != g))) { Console.WriteLine("FAIL: nameless, repeated or missing materials"); return 1; }
 
     // Cart: two lines sharing materials, TeamCraft link, ingredient tree of the first Easy row.
     var first = now2.Rows.First();

@@ -185,6 +185,8 @@ public sealed class DispatchService : IDisposable
 
     // ---- 0.1.4.0: the wave loop, the stall guards, the heartbeat, the snapshot.
     private DispatchLoop? _loop;
+    /// <summary>The cart run's materials without a recipe. Kept across a block and Resume, like the loop.</summary>
+    private ExtraTargets _extras = new([]);
     private readonly StallGuard _gatherStall = new(TimeSpan.FromMinutes(10));
     private readonly StallGuard _craftStall = new(TimeSpan.FromMinutes(10));
     private readonly Stopwatch _runClock = new();
@@ -457,17 +459,19 @@ public sealed class DispatchService : IDisposable
         if (Running) { Say($"a dispatch is already running ({Status}); /lcraft stop first.", error: true); return; }
         if (!EnsureCore()) return;
         var (cart, _) = _plugin.Catalog.LiveCart();
-        if (cart.Count == 0) { Say("the cart is empty.", error: true); return; }
+        var extras = new ExtraTargets(_plugin.Catalog.Materials.Items);
+        if (cart.Count == 0 && extras.Items.Count == 0) { Say("the cart is empty.", error: true); return; }
 
         var lines = cart
             .Where(l => l.Crafts > 0 && _graph!.Row(l.RecipeId) is not null)
             .Select(l => new DispatchLoop.CartLine(l.RecipeId, _graph!.Row(l.RecipeId)!.ResultItemId, l.Crafts))
             .ToList();
-        if (lines.Count == 0) { Say("the cart has no craftable lines.", error: true); return; }
+        if (lines.Count == 0 && extras.Items.Count == 0) { Say("the cart has no craftable lines.", error: true); return; }
 
-        StartRun("cart", cart.Where(l => l.Row is not null).Select(l => Name(l.Row!.ResultItemId)).ToList());
+        StartRun("cart", cart.Where(l => l.Row is not null).Select(l => Name(l.Row!.ResultItemId)).Concat(extras.Items.Select(e => $"{Name(e.ItemId)} x{e.Quantity}")).ToList());
+        _extras = extras;
         _snap = _plugin.Catalog.Snapshot;   // run-liveness token only; the loop re-assesses from the live bags every wave
-        _loop = new DispatchLoop(lines, Replan, FingerprintOf);
+        _loop = new DispatchLoop(lines, Replan, FingerprintOf, hasExtras: extras.Items.Count > 0);
         // 0.1.7.0 (card t_5191608a): the user-intervention-requiring part runs FIRST. ShoppingTrip is
         // the stage a wave can block on; GatherPlan and CraftQueue are the automation's own stages
         // (they auto-continue, no popups); Unattended is the tail once the run believes the rest needs
@@ -1229,7 +1233,9 @@ public sealed class DispatchService : IDisposable
     {
         if (_snap is null || !EnsureCore()) return null;
         _plugin.Inventory.DropMemo();
-        var assessed = _core!.TieringFor(_plugin.Player.Retainers, _plugin.Player.GatheredItems).AssessCart(remaining.Select(l => (l.RecipeId, l.Crafts)), _plugin.Inventory);
+        var tiering = _core!.TieringFor(_plugin.Player.Retainers, _plugin.Player.GatheredItems);
+        var assessed = tiering.AssessCart(remaining.Select(l => (l.RecipeId, l.Crafts)), _plugin.Inventory);
+        assessed = tiering.WithExtras(assessed, _extras.Outstanding(assessed, _plugin.Inventory));
         var lines = assessed.Lines
             .Select(a => new DispatchPlan.Line(a, remaining.First(r => r.RecipeId == a.RecipeId).Crafts))
             .ToList();
@@ -2467,7 +2473,7 @@ public sealed class DispatchService : IDisposable
             var stuck = _unfetched.Count > 0 ? $", {_unfetched.Count} could not be retrieved" : "";
             if (end == Phase.Done && _loop is not null)
             {
-                var lines = _loop.Lines.Count;
+                var lines = _loop.Lines.Count + _extras.Items.Count;
                 Say($"done - {lines} cart line{(lines == 1 ? "" : "s")} finished, {plan.Ventures.Count} venture item{(plan.Ventures.Count == 1 ? "" : "s")} to ARC, {plan.Gathers.Count} to GBR, {retrieved}{_craftsDone} craft{( _craftsDone == 1 ? "" : "s")} made{(_craftsFailed > 0 ? $", {_craftsFailed} failed" : "")}{stuck}.",
                     error: _craftsFailed > 0 || _unfetched.Count > 0);
             }

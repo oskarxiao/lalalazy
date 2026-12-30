@@ -52,8 +52,12 @@ namespace LazyCrafter.Catalog
         public string Status { get; set; } = "";
         public string? LastError { get; set; }
         public MarketScan? Scan { get; set; }
+        public MarketScan? GatherScan { get; set; }
+        public void ScanGathered(GatherScanRequest? request) { }
         public bool Busy { get; set; }
         public Dictionary<uint, long> UnitCosts { get; } = [];
+        public IReadOnlyList<MaterialRow>? MaterialRows { get; set; }
+        public MaterialCart Materials { get; set; } = new([], () => { });
 
         public void Invalidate() { }
         public void Request(ViewRequest request) { }
@@ -92,6 +96,8 @@ namespace LazyCrafter.Adapters
         public void SetScope(string scope, bool isWorld) => (Scope, ScopeIsWorld) = (scope, isWorld);
         public int CacheSize { get; set; }
         public double BestTaxPct { get; set; } = 5;
+        public Dictionary<uint, PriceQuote> Quotes { get; } = [];
+        public PriceQuote? LatestQuote(uint itemId) => Quotes.GetValueOrDefault(itemId);
         public int RequestsMade { get; set; }
         public int Failures { get; set; }
     }
@@ -112,6 +118,8 @@ namespace LazyCrafter.Adapters
         public Dictionary<uint, int> InBags { get; } = [];
         public Dictionary<uint, List<StoredElsewhere>> Stored { get; } = [];
 
+        public Dictionary<uint, int> Owned { get; } = [];
+        public int Count(uint itemId) => Owned.GetValueOrDefault(itemId, CountInBags(itemId));
         public int CountInBags(uint itemId) => InBags.TryGetValue(itemId, out var count) ? count : 0;
         public IReadOnlyList<StoredElsewhere> StoredWhere(uint itemId) =>
             Stored.TryGetValue(itemId, out var places) ? places : Array.Empty<StoredElsewhere>();

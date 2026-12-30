@@ -94,6 +94,11 @@ public sealed partial class MainWindow
 
     private void DrawCatalogSection(CatalogService svc, CatalogSnapshot snap)
     {
+        if (_tab == CatalogTab.Materials)
+        {
+            _materials.Draw(snap);
+            return;
+        }
         _types.Draw(_plugin.GameData);
         DrawFilterBar(snap);
         var view = svc.View;
@@ -264,6 +269,7 @@ public sealed partial class MainWindow
         CatalogTab.All => "All recipes",
         CatalogTab.LogCompletion => $"Not crafted ({snap.NotYetCrafted})",
         CatalogTab.Undersupplied => "Best sellers",
+        CatalogTab.Materials => "Materials",
         _ => tab.ToString(),
     };
 }

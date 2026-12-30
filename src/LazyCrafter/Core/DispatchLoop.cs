@@ -20,6 +20,10 @@ namespace LazyCrafter.Core;
 /// "missing" and be planned again forever. Sub-crafts need no tracking: their results are in the bags and assess as
 /// on-hand.
 /// </para>
+/// <para>
+/// Materials asked for by themselves (<see cref="ExtraTargets"/>) have no line here: the replan adds what is still
+/// outstanding of them to the plan. With them in the cart the run is over when no line is left AND the fresh plan is empty.
+/// </para>
 /// </summary>
 public sealed class DispatchLoop
 {
@@ -37,13 +41,16 @@ public sealed class DispatchLoop
     private readonly Func<IReadOnlyList<CartLine>, DispatchPlan.Plan?> _replan;
     private readonly Func<IEnumerable<uint>, string> _fingerprint;
     private readonly List<CartLine> _lines;
+    private readonly bool _hasExtras;
     private readonly Dictionary<uint, int> _doneByRecipe = new();
     private string? _fingerprintBefore;
 
     /// <param name="replan">Assess the given (remaining) cart lines against the LIVE inventory and build a plan; <c>null</c> when it cannot.</param>
     /// <param name="fingerprint">Bag counts of the given item ids, folded into one string - "did anything move?".</param>
-    public DispatchLoop(IEnumerable<CartLine> lines, Func<IReadOnlyList<CartLine>, DispatchPlan.Plan?> replan, Func<IEnumerable<uint>, string> fingerprint)
+    /// <param name="hasExtras">The replan also covers materials without a recipe, so it has to be asked even when no line is left.</param>
+    public DispatchLoop(IEnumerable<CartLine> lines, Func<IReadOnlyList<CartLine>, DispatchPlan.Plan?> replan, Func<IEnumerable<uint>, string> fingerprint, bool hasExtras = false)
     {
+        _hasExtras = hasExtras;
         _lines = lines.Where(l => l.Crafts > 0).ToList();
         _replan = replan;
         _fingerprint = fingerprint;
@@ -109,7 +116,7 @@ public sealed class DispatchLoop
     private Decision Advance(bool progressed)
     {
         var remaining = Remaining;
-        if (remaining.Count == 0)
+        if (remaining.Count == 0 && !_hasExtras)
         {
             Pass++;
             return new Decision(Outcome.Done, Plan ?? EmptyPlan, null, remaining);
@@ -120,6 +127,12 @@ public sealed class DispatchLoop
         {
             Pass++;
             return new Decision(Outcome.Blocked, Plan ?? EmptyPlan, "could not rebuild the plan (game data still loading?)", remaining);
+        }
+
+        if (remaining.Count == 0 && fresh.IsEmpty)
+        {
+            Pass++;
+            return new Decision(Outcome.Done, Plan ?? EmptyPlan, null, remaining);
         }
 
         var fp = _fingerprint(ItemsOf(fresh, remaining));

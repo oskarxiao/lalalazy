@@ -3,8 +3,9 @@ using LazyCrafter.Core.Model;
 
 namespace LazyCrafter.Catalog;
 
-/// <summary>All: every recipe. LogCompletion: not crafted yet. Undersupplied: shown as "Best sellers".</summary>
-public enum CatalogTab { All, LogCompletion, Undersupplied }
+/// <summary>All: every recipe. LogCompletion: not crafted yet. Undersupplied: shown as "Best sellers".
+/// Materials: a page of its own (<c>UI/MaterialsPage</c>), never part of a <see cref="ViewRequest"/>.</summary>
+public enum CatalogTab { All, LogCompletion, Undersupplied, Materials }
 
 public enum SortKey { Name, Level, MarginCash, MarginMarket, PerDay, Velocity, Saturation, Scrip, Desynth, CashCost, StockDays, ItemLevel }
 

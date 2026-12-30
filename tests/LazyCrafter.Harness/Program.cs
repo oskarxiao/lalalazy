@@ -29,6 +29,8 @@ internal static class Program
     {
         foreach (var t in Smoke) yield return ("smoke", t.Name, t.Check);
         foreach (var t in ItemGroupsTests.Tests) yield return ("itemgroups", t.Name, t.Check);
+        foreach (var t in ExtraMaterialsTests.Tests) yield return ("extras", t.Name, t.Check);
+        foreach (var t in GatherSalesTests.Tests) yield return ("gathersales", t.Name, t.Check);
         foreach (var t in GearWearersTests.Tests) yield return ("wearers", t.Name, t.Check);
         foreach (var t in RecipeGraphTests.Tests) yield return ("graph", t.Name, t.Check);
         foreach (var t in SourceClassifierTests.Tests) yield return ("classify", t.Name, t.Check);

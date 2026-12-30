@@ -306,7 +306,7 @@ public sealed class Plugin : IDalamudPlugin
         // 0.1.7.7: the Knightshopper part of the plan prints FIRST - it is the order a dispatch buys in.
         foreach (var line in Dispatch.KnightshopperPlanLines(plan))
             ChatGui.Print("[LazyCrafter] " + line);
-        ChatGui.Print($"[LazyCrafter] plan for {cartLines.Count} cart line(s): " +
+        ChatGui.Print($"[LazyCrafter] plan for {cartLines.Count + Catalog.Materials.Items.Count} cart line(s): " +
             $"retrieve [{string.Join(", ", plan.Retrievals.Select(r => $"{N(r.ItemId)} x{r.Quantity} from {r.Places}"))}] " +
             $"ARC [{string.Join(", ", plan.Ventures.Select(v => $"{N(v.ItemId)} x{v.Quantity} ({v.Match.Retainer.Name})"))}] " +
             $"GBR [{string.Join(", ", plan.Gathers.Select(x => $"{N(x.ItemId)} x{x.Quantity}"))}] " +

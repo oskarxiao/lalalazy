@@ -24,7 +24,7 @@ namespace LazyCrafter.Adapters;
 /// missing or stale for the set the caller is about to show (visible/filtered rows + cart), never the
 /// whole marketable list. A missing <c>dailySaleVelocity</c> maps to <c>0</c>, never NaN (V1 contract).
 /// </summary>
-public sealed class UniversalisClient : IPriceSource, IDisposable
+public sealed partial class UniversalisClient : IPriceSource, IDisposable
 {
     public const int BatchSize = 100;
     private const int MaxConcurrent = 4;
@@ -80,6 +80,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
             if (Scope != scope)
             {
                 _cache.Clear();
+                _checks.Clear();
                 _dirty = true;
             }
             Scope = scope;
@@ -190,17 +191,13 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
         if (agg is null) return 0;
 
         // listingsCount lives only on the current-data endpoint; project just what we need.
-        using var cur = await GetJsonAsync(
-            $"{scope}/{idList}?entries=0&fields=items.itemID,items.listingsCount,items.unitsForSale,items.lastUploadTime,unresolvedItems",
-            ct).ConfigureAwait(false);
+        var cur = await CurrentDataAsync(scopeName, ids, "entries=0", ["itemID", "listingsCount", "unitsForSale", "lastUploadTime"], ct).ConfigureAwait(false);
 
         var listings = new Dictionary<uint, (int Count, int? Units, long Upload)>();
-        if (cur is not null && cur.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Object)
+        if (cur is not null)
         {
-            foreach (var p in items.EnumerateObject())
+            foreach (var (id, v) in cur)
             {
-                if (!uint.TryParse(p.Name, out var id)) continue;
-                var v = p.Value;
                 listings[id] = (
                     v.TryGetProperty("listingsCount", out var lc) && lc.TryGetInt32(out var n) ? n : 0,
                     v.TryGetProperty("unitsForSale", out var us) && us.TryGetInt32(out var u) ? u : null,
@@ -368,7 +365,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
 
     private sealed record CachedQuote(PriceQuote Quote, DateTime FetchedAt);
     private sealed record DiskEntry(PriceQuote Quote, DateTime FetchedAt);
-    private sealed record DiskFile(int Version, string Scope, List<DiskEntry> Entries);
+    private sealed record DiskFile(int Version, string Scope, List<DiskEntry> Entries, List<SalesCheck>? SalesChecks = null);
 
     /// <summary>2: version 1 files can hold data-centre quotes under a world's name (the scope change kept them).</summary>
     private const int DiskVersion = 2;
@@ -386,6 +383,9 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
                 foreach (var e in file.Entries)
                     if (e.FetchedAt > cutoff && e.Quote is not null)
                         _cache[e.Quote.ItemId] = new CachedQuote(e.Quote, e.FetchedAt);
+                foreach (var c in file.SalesChecks ?? [])
+                    if (DateTime.UtcNow - c.At <= SalesCheck.KeepClearMiss)
+                        _checks[c.Quote.ItemId] = c;
             }
             if (!string.IsNullOrEmpty(file.Scope) && string.IsNullOrEmpty(Scope)) Scope = file.Scope;
             _debug($"Universalis disk cache: {CacheSize} fresh quotes loaded from {_cachePath}");
@@ -400,12 +400,14 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
     public void FlushDisk(bool force)
     {
         List<DiskEntry> entries;
+        List<SalesCheck> checks;
         lock (_lock)
         {
             if (!_dirty) return;
             if (!force && DateTime.UtcNow - _lastDiskWrite < TimeSpan.FromMinutes(1)) return;
             var cutoff = DateTime.UtcNow - KeepFor;
             entries = _cache.Values.Where(c => c.FetchedAt > cutoff).Select(c => new DiskEntry(c.Quote, c.FetchedAt)).ToList();
+            checks = _checks.Values.Where(c => DateTime.UtcNow - c.At <= SalesCheck.KeepClearMiss).ToList();
             _dirty = false;
             _lastDiskWrite = DateTime.UtcNow;
         }
@@ -413,7 +415,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_cachePath)!);
             var tmp = _cachePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(new DiskFile(DiskVersion, Scope, entries), CacheJson));
+            File.WriteAllText(tmp, JsonSerializer.Serialize(new DiskFile(DiskVersion, Scope, entries, checks), CacheJson));
             File.Move(tmp, _cachePath, overwrite: true);
         }
         catch (Exception ex)

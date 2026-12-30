@@ -163,6 +163,30 @@ internal static class Program
         Check(plugin3.Config.Saves >= 3, "cart persisted to config on every mutation", $"{plugin3.Config.Saves} saves");
         svc3.Dispose();
 
+        // ------------------------------------------------------------------ test 3b
+        Console.WriteLine("\n[3b] materials without a recipe: instant, persisted, in the totals, cleared with the cart");
+        var (svc3b, plugin3b) = Build(300);
+        SpinWait.SpinUntil(() => svc3b.Snapshot.Generation > 0, 20_000);
+        svc3b.Materials.Add(MatA, 40);
+        svc3b.Materials.Add(MatA, 10);
+        Check(svc3b.Snapshot.CartMaterials.SingleOrDefault() is { ItemId: MatA, Quantity: 50 }, "adding twice sums up and is visible immediately");
+        Check(svc3b.Snapshot.CartTotals.Missing.SingleOrDefault(l => l.ItemId == MatA)?.Missing == 50, "all 50 are missing whatever is owned");
+        svc3b.AddToCart(ResultBase + 1, 1);
+        var before3b = svc3b.LiveCart().Totals;
+        svc3b.Materials.Set(MatA, 60);
+        Check(svc3b.LiveCart().Totals.Totals.Single(l => l.ItemId == MatA).Need == before3b.Totals.Single(l => l.ItemId == MatA).Need + 10, "beside a recipe that uses it, both needs add up");
+        Check(plugin3b.Config.CartMaterials.SingleOrDefault() is { ItemId: MatA, Quantity: 60 }, "saved to the config");
+        svc3b.Invalidate();
+        SpinWait.SpinUntil(() => !svc3b.Busy && svc3b.Snapshot.CartMaterials.Count == 1, 20_000);
+        Check(svc3b.Snapshot.CartMaterials.Count == 1, "a full pass keeps them");
+        Check(new MaterialCart(plugin3b.Config.CartMaterials.Select(m => new ExtraMaterial(m.ItemId, m.Quantity)), () => { }).Quantity(MatA) == 60, "restored from the config after a restart");
+        svc3b.ClearCart();
+        Check(svc3b.Snapshot.CartCount == 0 && plugin3b.Config.CartMaterials.Count == 0, "ClearCart removes recipes and materials");
+        svc3b.Materials.Add(MatA, 5);
+        svc3b.Materials.Set(MatA, 0);
+        Check(svc3b.Snapshot.CartMaterials.Count == 0, "a quantity of 0 removes the material");
+        svc3b.Dispose();
+
         // ------------------------------------------------------------------ test 4
         Console.WriteLine("\n[4] hammer: 20 UI-thread edits vs a hung refine - no exceptions, no lost edits");
         var release4 = new ManualResetEventSlim(false);
@@ -265,6 +289,7 @@ internal static class Program
         const int Count = 1200;
 
         var (svc8, plugin8) = Build(Count, sellable: true);
+        svc8.ScanStep = 500;
         var hold = new SemaphoreSlim(0);
         plugin8.Prices.NotOnMarket.Add(ResultBase + 7);
         plugin8.Prices.Answer = ids => { hold.Wait(); return ids.Select(Quote); };
@@ -302,6 +327,7 @@ internal static class Program
         svc8.Dispose();
 
         var (svc9, plugin9) = Build(Count, sellable: true);
+        svc9.ScanStep = 500;
         SpinWait.SpinUntil(() => svc9.Snapshot.Generation > 0, 20_000);
         svc9.Request(Under());
         SpinWait.SpinUntil(() => svc9.Scan is { Failed: true }, 20_000);
@@ -313,6 +339,7 @@ internal static class Program
         svc9.Dispose();
 
         var (svc10, plugin10) = Build(Count, sellable: true);
+        svc10.ScanStep = 500;
         var hold10 = new SemaphoreSlim(0);
         plugin10.Prices.Answer = ids => { hold10.Wait(); return ids.Select(Quote); };
         SpinWait.SpinUntil(() => svc10.Snapshot.Generation > 0, 20_000);
@@ -325,6 +352,26 @@ internal static class Program
         Check(svc10.View.Request == other && svc10.View.Rows.Count == Count, "another view is served after one step, not after the whole scan", $"{svc10.View.Request.Tab}");
         hold10.Release(1000);
         svc10.Dispose();
+
+        // ------------------------------------------------------------------ test 11
+        Console.WriteLine("\n[11] the scan behind the Materials page");
+        var (svc11, plugin11) = Build(300);
+        var asked = new List<uint>();
+        plugin11.Prices.Answer = ids => { lock (asked) asked.AddRange(ids); return ids.Select(Quote); };
+        SpinWait.SpinUntil(() => svc11.Snapshot.Generation > 0 && !svc11.Busy, 20_000);
+        Check(svc11.MaterialRows!.Count == 3, "the list holds the gathered items and no ingredient that is not gathered");
+        lock (asked) asked.Clear();
+        svc11.ScanGathered(new GatherScanRequest(3, 7, AboveLevel: false));
+        Thread.Sleep(400);
+        SpinWait.SpinUntil(() => !svc11.Busy, 20_000);
+        lock (asked) Check(!asked.Any(id => id >= 990_000), "nothing is asked for a job the character does not have", string.Join(",", asked));
+        svc11.ScanGathered(new GatherScanRequest(3, 7, AboveLevel: true));
+        SpinWait.SpinUntil(() => { lock (asked) return asked.Contains(990_010); }, 20_000);
+        SpinWait.SpinUntil(() => !svc11.Busy && svc11.GatherScan is null, 20_000);
+        lock (asked) Check(asked.Contains(990_010) && asked.Contains(990_020) && !asked.Contains(990_021), "above level: every gathered item but the one a vendor sells", string.Join(",", asked));
+        Check(svc11.GatherScan is null && svc11.Scan is null, "the finished scan is reported as finished, and the recipe scan did not run");
+        svc11.ScanGathered(null);
+        svc11.Dispose();
 
         Console.WriteLine($"\n{(_failures == 0 ? "OK" : "FAILED")}");
         Environment.ExitCode = _failures == 0 ? 0 : 1;
