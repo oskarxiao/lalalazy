@@ -60,8 +60,9 @@ var cacheDir = Path.Combine(Path.GetTempPath(), "lazycrafter-probe");
 if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, true);
 Directory.CreateDirectory(cacheDir);
 var probeIds = new uint[] { 5111, 5333, 2320, 30970, 999999 };
-using (var uni = new UniversalisClient(cacheDir, "probe", Console.WriteLine, _ => { }) { Scope = "Aether" })
+using (var uni = new UniversalisClient(cacheDir, "probe", Console.WriteLine, _ => { }))
 {
+    uni.SetScope("Aether", isWorld: false);
     var marketable = await uni.MarketableAsync();
     var tax = await uni.TaxRatesAsync("Zalera");
     var primed = await uni.PrimeAsync(probeIds);
@@ -96,7 +97,8 @@ using (var uni2 = new UniversalisClient(cacheDir, "probe", Console.WriteLine, _ 
     var logDone = new HashSet<uint>();
     Console.WriteLine($"catalog: {allItems.Count} distinct item ids touched by all recipes");
 
-    using var uni = new UniversalisClient(cacheDir, "probe", Console.WriteLine, _ => { }) { Scope = "Aether" };
+    using var uni = new UniversalisClient(cacheDir, "probe", Console.WriteLine, _ => { });
+    uni.SetScope("Aether", isWorld: false);
     await uni.MarketableAsync();
     await uni.TaxRatesAsync("Zalera");
     gd.UseMarketableOverride(uni.IsMarketable);

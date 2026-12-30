@@ -94,7 +94,7 @@ internal static class UniversalisClientTests
                         Retryable(504, 1), Retryable(504, 1), Json(200, AggOk))
                     .Route($"Hyperion/{Iron},{Coke}", Json(200, CurOk));
                 var (c, warn, debug, _) = Make(h);
-                c.Scope = "Hyperion";
+                c.SetScope("Hyperion", isWorld: false);
                 var n = c.PrimeAsync(new uint[] { Iron, Coke }).GetAwaiter().GetResult();
                 var q = c.Get(Iron);
                 return n == 2
@@ -114,7 +114,7 @@ internal static class UniversalisClientTests
                     .Route($"aggregated/Hyperion/{Iron}", Timeout(), Json(200, AggOk))
                     .Route($"Hyperion/{Iron}", Json(200, CurOk));
                 var (c, warn, debug, _) = Make(h);
-                c.Scope = "Hyperion";
+                c.SetScope("Hyperion", isWorld: false);
                 c.PrimeAsync(new uint[] { Iron }).GetAwaiter().GetResult();
                 return warn.Count == 0
                     && debug.Any(l => l.Contains("attempt 1 failed") && l.Contains("HttpClient.Timeout"))
@@ -129,7 +129,7 @@ internal static class UniversalisClientTests
                     .Route($"aggregated/Hyperion/{Iron}",
                         Retryable(504, 1), Retryable(504, 1), Retryable(504, 1), Retryable(504, 1));
                 var (c, warn, debug, _) = Make(h);
-                c.Scope = "Hyperion";
+                c.SetScope("Hyperion", isWorld: false);
                 c.PrimeAsync(new uint[] { Iron }).GetAwaiter().GetResult();
                 return warn.Count == 1 && warn[0].Contains("gave up after 4 attempts")
                     && debug.Count(l => l.Contains("-> 504")) == 3       // the fourth attempt retries nothing
@@ -145,12 +145,43 @@ internal static class UniversalisClientTests
                         .Route($"aggregated/Hyperion/{Iron}", Json(200, AggOk))
                         .Route($"Hyperion/{Iron}", current);
                     var (c, _, _, _) = Make(h);
-                    c.Scope = "Hyperion";
+                    c.SetScope("Hyperion", isWorld: false);
                     c.PrimeAsync(new uint[] { Iron }).GetAwaiter().GetResult();
                     return c.Get(Iron);
                 }
                 return Units(Json(200, """{"items":{"5099":{"listingsCount":3,"unitsForSale":120,"lastUploadTime":1700000000000}}}""")) is { ListingsCount: 3, UnitsForSale: 120 }
                     && Units(Json(400, "")) is { UnitsForSale: null };
+            }),
+
+        ("uc: changing the scope drops the old scope's quotes, and reads the world's own numbers",
+            () =>
+            {
+                const string both = """{"results":[{"itemId":5099,"nq":{"minListing":{"dc":{"price":100},"world":{"price":180}},"dailySaleVelocity":{"dc":{"quantity":90},"world":{"quantity":9}}}}]}""";
+                var h = new ScriptedHandler().Route("marketable", Json(200, $"[{Iron}]"))
+                    .Route($"aggregated/Hyperion/{Iron}", Json(200, both)).Route($"Hyperion/{Iron}", Json(200, CurOk))
+                    .Route($"aggregated/Crystal/{Iron}", Json(200, both)).Route($"Crystal/{Iron}", Json(200, CurOk));
+                var (c, _, _, _) = Make(h);
+                c.SetScope("Crystal", isWorld: false);
+                c.PrimeAsync(new uint[] { Iron }).GetAwaiter().GetResult();
+                var dc = c.Get(Iron) is { MinListingNq: 100, VelocityNq: 90 };
+                c.SetScope("Crystal", isWorld: false);          // same scope again (every login): nothing is lost
+                var kept = c.Get(Iron) is not null;
+                c.SetScope("Hyperion", isWorld: true);
+                var dropped = c.Get(Iron) is null && c.NeedsScan(Iron);
+                c.PrimeAsync(new uint[] { Iron }).GetAwaiter().GetResult();
+                return dc && kept && dropped && c.Get(Iron) is { MinListingNq: 180, VelocityNq: 9 };
+            }),
+
+        ("uc: an answer for the old scope that arrives after the change is not stored",
+            () =>
+            {
+                UniversalisClient? c = null;
+                var h = new ScriptedHandler().Route("marketable", Json(200, $"[{Iron}]"))
+                    .Route($"aggregated/Crystal/{Iron}", Json(200, AggOk))
+                    .Route($"Crystal/{Iron}", () => { c!.SetScope("Hyperion", isWorld: true); return Json(200, CurOk)(); });
+                c = Make(h).Client;
+                c.SetScope("Crystal", isWorld: false);
+                return c.PrimeAsync(new uint[] { Iron }).GetAwaiter().GetResult() == 0 && c.Get(Iron) is null;
             }),
 
         ("uc: the market scan reuses a quote for an hour, unless its stock count is missing",
@@ -161,7 +192,7 @@ internal static class UniversalisClientTests
                     var dir = Path.Combine(Path.GetTempPath(), "lcz-uc-" + Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(dir);
                     File.WriteAllText(Path.Combine(dir, "prices.json"),
-                        $$"""{"Version":1,"Scope":"Hyperion","Entries":[{"Quote":{"ItemId":5099,"VelocityNq":2{{units}}},"FetchedAt":"{{DateTime.UtcNow.AddMinutes(-minutesOld):o}}"}]}""");
+                        $$"""{"Version":2,"Scope":"Hyperion","Entries":[{"Quote":{"ItemId":5099,"VelocityNq":2{{units}}},"FetchedAt":"{{DateTime.UtcNow.AddMinutes(-minutesOld):o}}"}]}""");
                     return Make(new ScriptedHandler(), dir).Client.NeedsScan(Iron);
                 }
                 const string known = ",\"UnitsForSale\":4";
@@ -175,7 +206,7 @@ internal static class UniversalisClientTests
                 Directory.CreateDirectory(dir);
                 var fetched = DateTime.UtcNow.AddMinutes(-1).ToString("o");
                 File.WriteAllText(Path.Combine(dir, "prices.json"),
-                    $$"""{"Version":1,"Scope":"Hyperion","Entries":[{"Quote":{"ItemId":5099,"MinListingNq":100,"VelocityNq":2},"FetchedAt":"{{fetched}}"}]}""");
+                    $$"""{"Version":2,"Scope":"Hyperion","Entries":[{"Quote":{"ItemId":5099,"MinListingNq":100,"VelocityNq":2},"FetchedAt":"{{fetched}}"}]}""");
                 var h = new ScriptedHandler();
                 var (c, warn, debug, _) = Make(h, dir);
                 return warn.Count == 0

@@ -48,10 +48,7 @@ internal static class HubAdapter
                 // The Settings tab also moves the price client's scope now; at login it is set from the config.
                 var dc = plugin.Player.DataCenterName;
                 if (!string.IsNullOrEmpty(dc))
-                {
-                    plugin.Prices.Scope = v ? plugin.Player.HomeWorldName : dc;
-                    plugin.Prices.ScopeIsWorld = v;
-                }
+                    plugin.Prices.SetScope(v ? plugin.Player.HomeWorldName : dc, v);
                 Save();
             }, group: prices, tip: "Off prices across the whole data centre.");
         ep.Stepper("price_cache_minutes", "Price refresh interval", min: 1, max: 240, step: 5,

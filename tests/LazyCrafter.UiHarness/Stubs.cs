@@ -87,6 +87,7 @@ namespace LazyCrafter.Adapters
     {
         public string Scope { get; set; } = "";
         public bool ScopeIsWorld { get; set; }
+        public void SetScope(string scope, bool isWorld) => (Scope, ScopeIsWorld) = (scope, isWorld);
         public int CacheSize { get; set; }
         public double BestTaxPct { get; set; } = 5;
         public int RequestsMade { get; set; }

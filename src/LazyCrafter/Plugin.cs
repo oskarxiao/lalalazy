@@ -182,8 +182,7 @@ public sealed class Plugin : IDalamudPlugin
         var dc = Player.DataCenterName;
         var world = Player.HomeWorldName;
         if (string.IsNullOrEmpty(dc)) return;
-        Prices.Scope = Config.PriceByWorld ? world : dc;
-        Prices.ScopeIsWorld = Config.PriceByWorld;
+        Prices.SetScope(Config.PriceByWorld ? world : dc, Config.PriceByWorld);
         _ = Task.Run(async () =>
         {
             try

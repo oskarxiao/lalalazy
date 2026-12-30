@@ -114,9 +114,8 @@ public sealed class SettingsTab
         Setting("Price at the home world only", () => cfg.PriceByWorld, value =>
         {
             cfg.PriceByWorld = value;
-            _plugin.Prices.Scope = value ? _plugin.Player.HomeWorldName : _plugin.Player.DataCenterName;
-            _plugin.Prices.ScopeIsWorld = value;
-        }, "Off uses the whole home data centre. Changing scope keeps the existing Universalis client and cache behavior.", true);
+            _plugin.Prices.SetScope(value ? _plugin.Player.HomeWorldName : _plugin.Player.DataCenterName, value);
+        }, "Off uses the whole home data centre. Changing it fetches every price again.", true);
         var ttl = cfg.PriceCacheMinutes;
         CrafterChrome.FieldLabel("Refresh interval (minutes)");
         ImGui.SetNextItemWidth(MathF.Min(180, CrafterChrome.Avail()));

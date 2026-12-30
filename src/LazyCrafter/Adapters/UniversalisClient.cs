@@ -64,10 +64,28 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
     private TimeSpan KeepFor => Ttl > ScanTtl ? Ttl : ScanTtl;
 
     /// <summary>Universalis scope for the quotes: a data centre name (default) or a world name.</summary>
-    public string Scope { get; set; } = "";
+    public string Scope { get; private set; } = "";
 
     /// <summary>True when <see cref="Scope"/> is a world rather than a DC (selects the <c>world</c> block of the aggregate).</summary>
-    public bool ScopeIsWorld { get; set; }
+    public bool ScopeIsWorld { get; private set; }
+
+    /// <summary>
+    /// Quote another data centre or world from now on. Its prices, sales and stock have nothing to do with the old
+    /// scope's, so every cached quote is dropped, and an answer still on its way for the old scope is not stored.
+    /// </summary>
+    public void SetScope(string scope, bool isWorld)
+    {
+        lock (_lock)
+        {
+            if (Scope != scope)
+            {
+                _cache.Clear();
+                _dirty = true;
+            }
+            Scope = scope;
+            ScopeIsWorld = isWorld;
+        }
+    }
 
     public int CacheSize { get { lock (_lock) return _cache.Count; } }
     public int MarketableCount => _marketable?.Count ?? 0;
@@ -163,7 +181,10 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
     private async Task<int> FetchBatchAsync(uint[] ids, CancellationToken ct)
     {
         var idList = string.Join(',', ids);
-        var scope = Uri.EscapeDataString(Scope);
+        string scopeName;
+        bool isWorld;
+        lock (_lock) (scopeName, isWorld) = (Scope, ScopeIsWorld);
+        var scope = Uri.EscapeDataString(scopeName);
 
         using var agg = await GetJsonAsync($"aggregated/{scope}/{idList}", ct).ConfigureAwait(false);
         if (agg is null) return 0;
@@ -195,7 +216,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
             {
                 if (!r.TryGetProperty("itemId", out var idEl) || !idEl.TryGetUInt32(out var itemId)) continue;
                 var (lc, units, upload) = listings.TryGetValue(itemId, out var l) ? l : (0, null, 0L);
-                parsed.Add(Parse(itemId, r, lc, upload) with { UnitsForSale = units });
+                parsed.Add(Parse(itemId, r, lc, upload, isWorld) with { UnitsForSale = units });
             }
         }
 
@@ -206,6 +227,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
 
         lock (_lock)
         {
+            if (Scope != scopeName || ScopeIsWorld != isWorld) return 0;   // the scope changed while this was on its way
             foreach (var q in parsed) _cache[q.ItemId] = new CachedQuote(q, now);
             _dirty = true;
         }
@@ -213,9 +235,9 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
         return parsed.Count;
     }
 
-    private PriceQuote Parse(uint itemId, JsonElement r, int listingsCount, long lastUploadMs)
+    private static PriceQuote Parse(uint itemId, JsonElement r, int listingsCount, long lastUploadMs, bool isWorld)
     {
-        var block = ScopeIsWorld ? "world" : "dc";
+        var block = isWorld ? "world" : "dc";
         var nq = r.TryGetProperty("nq", out var n) ? n : default;
         var hq = r.TryGetProperty("hq", out var h) ? h : default;
 
@@ -348,13 +370,16 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
     private sealed record DiskEntry(PriceQuote Quote, DateTime FetchedAt);
     private sealed record DiskFile(int Version, string Scope, List<DiskEntry> Entries);
 
+    /// <summary>2: version 1 files can hold data-centre quotes under a world's name (the scope change kept them).</summary>
+    private const int DiskVersion = 2;
+
     private void LoadDisk()
     {
         try
         {
             if (!File.Exists(_cachePath)) return;
             var file = JsonSerializer.Deserialize<DiskFile>(File.ReadAllText(_cachePath), CacheJson);
-            if (file is null || file.Version != 1) return;
+            if (file is null || file.Version != DiskVersion) return;
             var cutoff = DateTime.UtcNow - KeepFor;
             lock (_lock)
             {
@@ -388,7 +413,7 @@ public sealed class UniversalisClient : IPriceSource, IDisposable
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_cachePath)!);
             var tmp = _cachePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(new DiskFile(1, Scope, entries), CacheJson));
+            File.WriteAllText(tmp, JsonSerializer.Serialize(new DiskFile(DiskVersion, Scope, entries), CacheJson));
             File.Move(tmp, _cachePath, overwrite: true);
         }
         catch (Exception ex)
