@@ -163,6 +163,33 @@ using (var uni2 = new UniversalisClient(cacheDir, "probe", Console.WriteLine, _ 
     var byJob = ViewBuilder.Build(snap2, Req(CatalogTab.All) with { JobFilter = 10 }, gd, graph, uni);
     Console.WriteLine($"  All filtered to BSM: {byJob.Rows.Count} rows; all BSM={byJob.Rows.All(r => r.JobId == 10)}");
 
+    // Item types against the real sheets: the groups split the full list without a gap or an overlap, and no finer type is empty.
+    var everything = Req(CatalogTab.All) with { ShowAboveLevel = true };
+    var perGroup = Enum.GetValues<ItemGroup>().ToDictionary(g => g, g => ViewBuilder.Build(snap2, everything with { Group = g }, gd, graph, uni).Rows);
+    Console.WriteLine("  item types: " + string.Join(", ", perGroup.Select(kv => $"{kv.Key}={kv.Value.Count}")) + $"; food e.g. {string.Join(" | ", perGroup[ItemGroup.Food].Take(3).Select(r => r.Name))}");
+    if (perGroup.Where(kv => kv.Key != ItemGroup.Any).Sum(kv => kv.Value.Count) != perGroup[ItemGroup.Any].Count) { Console.WriteLine("FAIL: the item groups do not add up to the full list"); return 1; }
+    var listed = perGroup.Keys.SelectMany(ItemGroups.TypesOf).ToHashSet();
+    var made = snap2.Rows.Select(r => r.ItemType).ToHashSet();
+    if (!listed.SetEquals(made)) { Console.WriteLine($"FAIL: types without a group [{string.Join(",", made.Except(listed))}], types without a recipe [{string.Join(",", listed.Except(made))}]"); return 1; }
+
+    // Gear by job: every piece is for some job or is glamour, and no choice in the job menu is empty.
+    ItemGroup[] gear = [ItemGroup.Weapons, ItemGroup.Armor, ItemGroup.Accessories, ItemGroup.Tools];
+    var nobody = gear.SelectMany(g => perGroup[g]).Where(r => r.Wearers == 0).Select(r => r.Name).Distinct().ToList();
+    if (nobody.Count > 0) { Console.WriteLine($"FAIL: {nobody.Count} pieces of gear are for nobody: {string.Join(", ", nobody.Take(10))}"); return 1; }
+    foreach (var g in gear)
+    {
+        var choices = GearWearers.RolesFor(g).SelectMany(r => r.Jobs).Concat(GearWearers.Offers(g, GearWearers.Glamour) ? [GearWearers.Glamour] : Array.Empty<uint>())
+            .Select(job => (Job: job, Rows: ViewBuilder.Build(snap2, everything with { Group = g, Wearer = job }, gd, graph, uni).Rows)).ToList();
+        Console.WriteLine($"  {g} for: " + string.Join(", ", choices.Select(c => $"{(c.Job == GearWearers.Glamour ? "glamour" : gd.JobAbbr(c.Job))}={c.Rows.Count}")));
+        if (choices.Any(c => c.Rows.Count == 0)) { Console.WriteLine($"FAIL: a job without any {g}"); return 1; }
+    }
+    foreach (var (g, job) in new[] { (ItemGroup.Armor, 24u), (ItemGroup.Accessories, 24u), (ItemGroup.Accessories, 19u), (ItemGroup.Armor, 8u) })
+        Console.WriteLine($"  sample {g} for {gd.JobAbbr(job)}: " + string.Join(" | ", ViewBuilder.Build(snap2, everything with { Group = g, Wearer = job }, gd, graph, uni).Rows.Where((_, i) => i % 37 == 0).Select(r => $"{r.Name} {r.Level} i{r.ItemLevel} eq{r.EquipLevel}")));
+    var top = ViewBuilder.Build(snap2, everything with { Group = ItemGroup.Armor, Wearer = 24 }, gd, graph, uni).Rows;
+    if (top.Zip(top.Skip(1)).Any(p => p.First.Level < p.Second.Level || (p.First.Level == p.Second.Level && p.First.ItemLevel < p.Second.ItemLevel))) { Console.WriteLine("FAIL: level order does not put the higher item level first"); return 1; }
+    if (gear.SelectMany(g => perGroup[g]).Any(r => !r.HasItemLevel)) { Console.WriteLine("FAIL: gear without an item level"); return 1; }
+    Console.WriteLine("  item levels: " + string.Join(", ", perGroup.Select(kv => $"{kv.Key} {kv.Value.Count(r => r.HasItemLevel)}/{kv.Value.Count} max {kv.Value.Max(r => r.ItemLevel)}")) + " | top healer armor: " + string.Join(" | ", top.Take(3).Select(r => $"{r.Name} i{r.ItemLevel}")));
+
     // Cart: two lines sharing materials, TeamCraft link, ingredient tree of the first Easy row.
     var first = now2.Rows.First();
     var second = now2.Rows.Skip(1).First();

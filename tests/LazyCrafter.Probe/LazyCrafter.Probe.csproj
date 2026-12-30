@@ -16,6 +16,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\LazyCrafter\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\..\src\LazyCrafter\Adapters\LuminaGameData.cs" Link="Adapters\LuminaGameData.cs" />
+    <Compile Include="..\..\src\LazyCrafter\Adapters\GearSheets.cs" Link="Adapters\GearSheets.cs" />
     <Compile Include="..\..\src\LazyCrafter\Adapters\UniversalisClient.cs" Link="Adapters\UniversalisClient.cs" />
     <Compile Include="..\..\src\LazyCrafter\Adapters\VendorLocator.cs" Link="Adapters\VendorLocator.cs" />
     <Compile Include="..\..\src\LazyCrafter\Catalog\CatalogRow.cs" Link="Catalog\CatalogRow.cs" />

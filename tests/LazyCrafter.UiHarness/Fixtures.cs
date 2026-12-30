@@ -12,6 +12,9 @@ internal static class Fixtures
     internal static readonly Dictionary<uint, string> JobAbbr = new()
     {
         [8] = "CRP", [9] = "BSM", [10] = "ARM", [11] = "GSM", [12] = "LTW", [13] = "WVR", [14] = "ALC", [15] = "CUL",
+        [16] = "MIN", [17] = "BTN", [18] = "FSH", [19] = "PLD", [20] = "MNK", [21] = "WAR", [22] = "DRG", [23] = "BRD", [24] = "WHM", [25] = "BLM",
+        [27] = "SMN", [28] = "SCH", [30] = "NIN", [31] = "MCH", [32] = "DRK", [33] = "AST", [34] = "SAM", [35] = "RDM", [36] = "BLU", [37] = "GNB",
+        [38] = "DNC", [39] = "RPR", [40] = "SGE", [41] = "VPR", [42] = "PCT", [43] = "BST",
     };
 
     /// <summary>Levels of the eight crafters on the sample character; ARM and LTW sit below some recipes.</summary>
@@ -66,7 +69,7 @@ internal static class Fixtures
         var estimate = s.Marketable ? Estimate(recipe, item, s.Amount, s.Revenue, s.Cash, s.Market, s.HowMany, s.Velocity, s.Listings, s.Unpriced ?? []) : null;
         var exp = s.Level <= level ? Math.Max(0, 18000 - ((level - s.Level) * 260) + serial * 37) : 0;
         return new CatalogRow(recipe, item, s.Amount, s.Name, s.Job, JobAbbr[s.Job], s.Level, level, s.Tier, s.HowMany,
-            s.Leaves ?? [], s.Missing, estimate, estimate, s.Marketable, true, s.Scrip, s.Desynth, s.LogComplete, exp);
+            s.Leaves ?? [], s.Missing, estimate, estimate, s.Marketable, true, s.Scrip, s.Desynth, s.LogComplete, exp) { ItemLevel = s.Level > 90 ? 560 + ((s.Level - 90) * 15) : s.Level * 6 };
     }
 
     // ---------------------------------------------------------------------------------------------------------------

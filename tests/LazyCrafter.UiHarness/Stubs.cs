@@ -79,6 +79,8 @@ namespace LazyCrafter.Adapters
 
         public IReadOnlyList<string> SupplementalFailures => Failures;
         public string ItemName(uint itemId) => Names.TryGetValue(itemId, out var name) ? name : $"#{itemId}";
+        public Dictionary<uint, string> TypeNames { get; } = [];
+        public string ItemTypeName(uint itemType) => TypeNames.TryGetValue(itemType, out var name) ? name : $"#{itemType}";
         public string JobAbbr(uint jobId) => Jobs.TryGetValue(jobId, out var abbr) ? abbr : jobId.ToString();
         public IReadOnlyList<SpecialShopOffer> SpecialShopOffers(uint itemId) => Array.Empty<SpecialShopOffer>();
     }

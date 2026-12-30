@@ -9,8 +9,8 @@ namespace LazyCrafter.UI;
 
 public sealed partial class MainWindow
 {
-    /// <summary>View row: radio pills, or one full-width field with a menu when they do not fit.</summary>
-    private float DrawBucketBar(Vector2 winPos, float winWidth, float gutter, float top, CatalogSnapshot snap)
+    /// <summary>View row: radio pills with the live count at the right end, or one full-width field with a menu when they do not fit.</summary>
+    private float DrawBucketBar(Vector2 winPos, float winWidth, float gutter, float top, CatalogSnapshot snap, string count)
     {
         var draw = ImGui.GetWindowDrawList();
         var inner = winWidth - (2 * gutter);
@@ -61,10 +61,31 @@ public sealed partial class MainWindow
             {
                 if (CrafterChrome.FeatureButton(draw, tabs[i].ToString(), labels[i], winPos + new Vector2(x, top + padY), sizes[i], _tab == tabs[i]))
                     OnTabChanged(tabs[i]);
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(Destinations.First(d => d.Section == Section.Catalog && d.Tab == tabs[i]).Description);
                 x += sizes[i].X + gap;
             }
+            DrawLiveCount(draw, winPos + new Vector2(winWidth - gutter, top + padY + (pillHeight / 2f)), winWidth - gutter - x, count, snap);
         }
         return top + barHeight + 1;
+    }
+
+    /// <summary>The count, right-aligned; the dot before it is lit while the worker is busy, and hovering tells what it does.</summary>
+    private void DrawLiveCount(ImDrawListPtr draw, Vector2 rightMiddle, float room, string count, CatalogSnapshot snap)
+    {
+        const float dot = 14f;
+        if (room < 120)
+            return;
+        var svc = _plugin.Catalog;
+        var height = CrafterChrome.LineHeight(Theme.SecondaryScale);
+        var width = MathF.Min(room - dot, CrafterChrome.TextWidth(count, Theme.SecondaryScale));
+        var min = rightMiddle - new Vector2(width + dot, height / 2f);
+        draw.AddCircleFilled(new Vector2(min.X + Theme.DotRadius, rightMiddle.Y), Theme.DotRadius, Theme.Pack(Copy.MarkColor(svc.Busy ? UiState.Running : UiState.Idle)));
+        CrafterChrome.DrawFittedRight(draw, rightMiddle.X, min.Y, count, width, Theme.TextSecondary, Theme.SecondaryScale);
+        if (!ImGui.IsMouseHoveringRect(min, rightMiddle + new Vector2(0, height / 2f)))
+            return;
+        var details = snap.ComputedAt == DateTime.MinValue ? "" : $"\nComputed {snap.ComputedAt:HH:mm:ss}; scope {_plugin.Prices.Scope}; {_plugin.Prices.CacheSize} quotes cached; {_plugin.Prices.RequestsMade} Universalis requests ({_plugin.Prices.Failures} failed).";
+        ImGui.SetTooltip(svc.Status + details);
     }
 
     private const float TrailingGap = CrafterChrome.Gap - 8f;
@@ -73,6 +94,7 @@ public sealed partial class MainWindow
 
     private void DrawCatalogSection(CatalogService svc, CatalogSnapshot snap)
     {
+        _types.Draw(_plugin.GameData);
         DrawFilterBar(snap);
         var view = svc.View;
         var width = CrafterChrome.Avail();
@@ -150,120 +172,85 @@ public sealed partial class MainWindow
         ImGui.Dummy(new Vector2(width, 0));
     }
 
+    /// <summary>Search, crafter, the seldom used filters behind one menu, and refresh: one row at every window size.</summary>
     private void DrawFilterBar(CatalogSnapshot snap)
     {
-        var svc = _plugin.Catalog;
-        var draw = ImGui.GetWindowDrawList();
         var origin = ImGui.GetCursorScreenPos();
         var width = CrafterChrome.Avail();
-        const float gap = 3 * Theme.Unit;
-        const float rowGap = 2 * Theme.Unit;
-        var h = CrafterChrome.ControlHeight;
-        float x = 0, y = 0;
+        const float gap = 2 * Theme.Unit;
+        const float jobWidth = 150, filterWidth = 146;
+        var refreshWidth = CrafterChrome.ButtonWidth("Refresh");
+        float x = 0;
 
         void Place(float itemWidth)
         {
-            if (x > 0 && x + itemWidth > width + 0.5f)
-            {
-                x = 0;
-                y += h + rowGap;
-            }
-            ImGui.SetCursorScreenPos(origin + new Vector2(x, y));
+            ImGui.SetCursorScreenPos(origin + new Vector2(x, 0));
             x += itemWidth + gap;
         }
 
-        var searchWidth = MathF.Min(240, width);
+        var searchWidth = Math.Clamp(width - jobWidth - filterWidth - refreshWidth - (3 * gap), 120, 320);
         Place(searchWidth);
         ImGui.SetNextItemWidth(searchWidth);
         ImGui.InputTextWithHint("##crafter_recipe_search", "Search recipe names...", ref _search, 64);
 
-        var jobs = PlayerState.CrafterJobs;
-        var current = _jobFilter;
-        const float jobWidth = 150;
         Place(jobWidth);
-        var preview = current == 0 ? "All jobs" : JobLabel(current, snap);
-        var comboOpen = CrafterChrome.BeginCombo("##crafter_job", preview, jobWidth);
+        var current = _jobFilter;
+        var comboOpen = CrafterChrome.BeginCombo("##crafter_job", current == 0 ? "All crafters" : JobLabel(current, snap), jobWidth);
         if (comboOpen)
         {
-            if (ImGui.Selectable("All jobs", current == 0))
+            if (ImGui.Selectable("All crafters", current == 0))
                 _jobFilter = 0;
-            foreach (var job in jobs)
+            foreach (var job in PlayerState.CrafterJobs)
                 if (ImGui.Selectable(JobLabel(job, snap), current == job))
                     _jobFilter = job;
         }
         CrafterChrome.EndCombo(comboOpen);
 
-        Place(CrafterChrome.CheckWidth("HQ"));
-        CrafterChrome.Check("hq", "HQ", ref _hqOnly);
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Price and rank by the HQ row; hide recipes whose result cannot be HQ.");
-        Place(CrafterChrome.CheckWidth("Hide untradeable"));
-        CrafterChrome.Check("untradeable", "Hide untradeable", ref _hideUntradeable);
+        Place(filterWidth);
+        DrawMoreFilters(filterWidth);
 
-        const float velocityField = 88;
-        const string velocityLabel = "min /day";
-        Place(velocityField + 8 + CrafterChrome.TextWidth(velocityLabel));
-        var fieldPos = ImGui.GetCursorScreenPos();
-        ImGui.SetNextItemWidth(velocityField);
-        ImGui.InputFloat("##crafter_velocity", ref _minVelocity, 0, 0, "%.1f");
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Hide results that sell fewer than this many units per day at the current scope.");
-        if (_minVelocity < 0)
-            _minVelocity = 0;
-        CrafterChrome.DrawText(draw, fieldPos + new Vector2(velocityField + 8, (h - CrafterChrome.LineHeight()) / 2f), velocityLabel, Theme.TextSecondary);
-
-        Place(CrafterChrome.CheckWidth("Above level"));
-        var showAbove = _plugin.Config.ShowAboveLevel;
-        if (CrafterChrome.Check("above", "Above level", ref showAbove))
-        {
-            _plugin.Config.ShowAboveLevel = showAbove;
-            _plugin.SaveConfig();
-        }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Also show recipes above the current job level and for jobs not unlocked.");
-
-        Place(CrafterChrome.ButtonWidth("Refresh"));
+        Place(refreshWidth);
         if (CrafterChrome.Button("refresh", "Refresh"))
         {
             _plugin.Inventory.Invalidate();
-            svc.RefreshPrices();
+            _plugin.Catalog.RefreshPrices();
         }
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Recount inventory and re-fetch stale prices for the visible catalog.");
+        CrafterChrome.Advance(origin, width, CrafterChrome.ControlHeight, 3 * Theme.Unit);
+    }
 
-        // The status line takes what is left of the row, or a row of its own when it does not fit whole.
-        var status = svc.Status;
-        var lastRowHeight = h;
-        if (status.Length > 0)
+    /// <summary>The button says how many are on, so a shortened list never goes unexplained.</summary>
+    private void DrawMoreFilters(float width)
+    {
+        var showAbove = _plugin.Config.ShowAboveLevel;
+        var active = (showAbove ? 1 : 0) + (_hqOnly ? 1 : 0) + (_hideUntradeable ? 1 : 0) + (_minVelocity > 0 ? 1 : 0);
+        var open = CrafterChrome.BeginCombo("##crafter_filters", active == 0 ? "Filters" : $"Filters ({active})", width, ImGuiComboFlags.HeightLargest);
+        if (open)
         {
-            var statusScale = Theme.SecondaryScale;
-            const float dot = 14f;
-            var statusWidth = dot + CrafterChrome.TextWidth(status, statusScale);
-            var statusHeight = h;
-            if (x > 0 && x + MathF.Min(statusWidth, 240) > width)
+            if (CrafterChrome.Check("above", "Above level", ref showAbove))
             {
-                x = 0;
-                y += h + 4;
-                statusHeight = CrafterChrome.LineHeight(statusScale) + (2 * Theme.Unit);
-                y += 0;
+                _plugin.Config.ShowAboveLevel = showAbove;
+                _plugin.SaveConfig();
             }
-            lastRowHeight = statusHeight;
-            var room = width - x;
-            var pos = origin + new Vector2(x, y);
-            var markColor = Copy.MarkColor(svc.Busy ? UiState.Running : UiState.Idle);
-            draw.AddCircleFilled(pos + new Vector2(Theme.DotRadius, statusHeight / 2f), Theme.DotRadius, Theme.Pack(markColor));
-            var textPos = pos + new Vector2(dot, (statusHeight - CrafterChrome.LineHeight(statusScale)) / 2f);
-            var shown = CrafterChrome.Fit(status, room - dot, statusScale);
-            CrafterChrome.DrawText(draw, textPos, shown, Theme.TextSecondary, statusScale);
-            if (ImGui.IsMouseHoveringRect(pos, pos + new Vector2(room, statusHeight)))
-            {
-                if (snap.ComputedAt != DateTime.MinValue)
-                    ImGui.SetTooltip($"{status}\nComputed {snap.ComputedAt:HH:mm:ss}; scope {_plugin.Prices.Scope}; {_plugin.Prices.CacheSize} quotes cached; {_plugin.Prices.RequestsMade} Universalis requests ({_plugin.Prices.Failures} failed).");
-                else if (shown != status)
-                    ImGui.SetTooltip(status);
-            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Also show recipes above the current job level and for jobs not unlocked.");
+            CrafterChrome.Check("hq", "HQ", ref _hqOnly);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Price and rank by the HQ row; hide recipes whose result cannot be HQ.");
+            CrafterChrome.Check("untradeable", "Hide untradeable", ref _hideUntradeable);
+            const float velocityField = 64;
+            ImGui.SetNextItemWidth(velocityField);
+            ImGui.InputFloat("##crafter_velocity", ref _minVelocity, 0, 0, "%.1f");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Hide results that sell fewer than this many units per day at the current scope.");
+            if (_minVelocity < 0)
+                _minVelocity = 0;
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Theme.TextSecondary, "sold per day, at least");
         }
-        CrafterChrome.Advance(origin, width, y + lastRowHeight, 3 * Theme.Unit);
+        CrafterChrome.EndCombo(open);
     }
 
     private string JobLabel(uint jobId, CatalogSnapshot snap)

@@ -26,6 +26,16 @@ public sealed record CatalogRow(
     bool LogComplete,
     int ExpPerCraft)
 {
+    /// <summary>The game's item type of the result (<c>ItemUICategory</c> row id); see <see cref="ItemGroups"/>.</summary>
+    public uint ItemType { get; init; }
+    /// <summary>Who the result is for when it is gear, a bit per job; see <see cref="GearWearers"/>.</summary>
+    public ulong Wearers { get; init; }
+    public int ItemLevel { get; init; }
+    /// <summary>The level needed to wear the result; only means something for gear.</summary>
+    public int EquipLevel { get; init; }
+    public bool IsGear => Wearers != 0;
+    /// <summary>Item level 1 is what the sheet carries for things without one, such as minions; on gear it is real.</summary>
+    public bool HasItemLevel => ItemLevel > 1 || (IsGear && ItemLevel > 0);
     public bool CanCraft => HowMany > 0;
     public bool AboveLevel => JobLevel > 0 && Level > JobLevel;
     public ProfitEstimate? Est(bool hq) => hq ? Hq : Nq;

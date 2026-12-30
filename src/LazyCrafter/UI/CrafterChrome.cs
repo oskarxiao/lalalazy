@@ -402,6 +402,19 @@ internal static class CrafterChrome
         return clicked;
     }
 
+    /// <summary>A choice in a long row: no frame of its own, so ten of them do not read as ten boxes. Only the picked one is filled.</summary>
+    internal static bool FlatButton(ImDrawListPtr draw, string id, string label, Vector2 pos, Vector2 size, bool selected)
+    {
+        ImGui.SetCursorScreenPos(pos);
+        var clicked = ImGui.InvisibleButton("##crafter_" + id, size);
+        var hovered = ImGui.IsItemHovered();
+        if (selected || hovered)
+            draw.AddRectFilled(pos, pos + size, Theme.Pack(selected ? Theme.Accent with { W = 0.14f } : Theme.Surface), Radius);
+        draw.AddText(pos + new Vector2((size.X - TextWidth(label)) / 2f, (size.Y - LineHeight()) / 2f),
+            Theme.Pack(selected ? Theme.Accent : hovered ? Theme.TextPrimary : Theme.TextSecondary), label);
+        return clicked;
+    }
+
     /// <summary>Close box with a drawn cross and a tooltip anchored under its right edge.</summary>
     internal static bool CloseButton(ImDrawListPtr draw, Vector2 pos, Vector2 size)
     {
@@ -590,7 +603,7 @@ internal static class CrafterChrome
     private static int _comboStyleColors;
 
     /// <summary>A rounded dark combo with a small chevron. Pair with <see cref="EndCombo"/>.</summary>
-    internal static bool BeginCombo(string id, string preview, float width)
+    internal static bool BeginCombo(string id, string preview, float width, ImGuiComboFlags flags = ImGuiComboFlags.None)
     {
         var draw = ImGui.GetWindowDrawList();
         var pos = ImGui.GetCursorScreenPos();
@@ -601,7 +614,7 @@ internal static class CrafterChrome
         ImGui.PushStyleColor(ImGuiCol.PopupBg, Theme.Surface);
         _comboStyleColors = 1;
         ImGui.SetNextItemWidth(width);
-        var open = ImGui.BeginCombo(id, Fit(preview, width - (4 * Gap)), ImGuiComboFlags.NoArrowButton);
+        var open = ImGui.BeginCombo(id, Fit(preview, width - (4 * Gap)), ImGuiComboFlags.NoArrowButton | flags);
         var hovered = ImGui.IsMouseHoveringRect(pos, pos + new Vector2(width, ImGui.GetFrameHeight()));
         Chevron(draw, pos + new Vector2(width - Gap - 4, ImGui.GetFrameHeight() / 2f), hovered ? Theme.Accent : Theme.TextSecondary);
         return open;

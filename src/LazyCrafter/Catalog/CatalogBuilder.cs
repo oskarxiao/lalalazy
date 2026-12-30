@@ -65,7 +65,13 @@ public sealed class CatalogBuilder
         return new CatalogRow(
             def.RecipeId, def.ResultItemId, Math.Max(1, def.ResultAmount), gd.ItemName(def.ResultItemId), def.JobId, gd.JobAbbr(def.JobId), def.Level, jobLevel,
             a.Tier, a.HowMany, a.Leaves, MissingSummary(a.Leaves), nq, hq, marketable, canHq, scrip, desynth,
-            logComplete.Contains(def.RecipeId), exp);
+            logComplete.Contains(def.RecipeId), exp)
+        {
+            ItemType = gd.ItemType(def.ResultItemId),
+            Wearers = gd.Wearers(def.ResultItemId),
+            ItemLevel = gd.ItemLevels(def.ResultItemId).Item,
+            EquipLevel = gd.ItemLevels(def.ResultItemId).Equip,
+        };
     }
 
     /// <summary>Top-level shortfalls only; sub-craft leaves are folded into the ingredient they serve.</summary>

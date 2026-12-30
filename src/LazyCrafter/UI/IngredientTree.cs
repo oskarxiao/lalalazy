@@ -97,6 +97,12 @@ public sealed class IngredientTree
             var y = used + Theme.Unit;
             CrafterChrome.DrawFitted(draw, pos + new System.Numerics.Vector2(0, y),
                 $"{row.Job} {row.Level} · x{row.ResultAmount}/craft · {(row.LogComplete ? "in crafting log" : "not yet crafted")}", width, Theme.TextSecondary, Theme.SecondaryScale);
+            if (row.HasItemLevel)
+            {
+                y += CrafterChrome.LineHeight(Theme.SecondaryScale) + (Theme.Unit / 2f);
+                CrafterChrome.DrawFitted(draw, pos + new System.Numerics.Vector2(0, y),
+                    $"Item level {row.ItemLevel}" + (row.IsGear ? $" · equip level {row.EquipLevel}" : ""), width, Theme.TextSecondary, Theme.SecondaryScale);
+            }
             y += CrafterChrome.LineHeight(Theme.SecondaryScale) + (2 * Theme.Unit);
             CrafterChrome.DrawFitted(draw, pos + new System.Numerics.Vector2(0, y),
                 row.HowMany > 0 ? $"Can craft {row.HowMany} now" : "Materials missing", width, row.HowMany > 0 ? Copy.MarkColor(UiState.Ready) : Theme.TextSecondary);

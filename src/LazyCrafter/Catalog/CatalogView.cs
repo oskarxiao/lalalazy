@@ -6,7 +6,7 @@ namespace LazyCrafter.Catalog;
 /// <summary>All: every recipe. LogCompletion: not crafted yet. Undersupplied: shown as "Best sellers".</summary>
 public enum CatalogTab { All, LogCompletion, Undersupplied }
 
-public enum SortKey { Name, Level, MarginCash, MarginMarket, PerDay, Velocity, Saturation, Scrip, Desynth, CashCost, StockDays }
+public enum SortKey { Name, Level, MarginCash, MarginMarket, PerDay, Velocity, Saturation, Scrip, Desynth, CashCost, StockDays, ItemLevel }
 
 /// <summary>How far the best-seller view is with quoting the market. <paramref name="Failed"/>: Universalis did not answer the last step.</summary>
 public sealed record MarketScan(int Done, int Total, bool Failed);
@@ -27,7 +27,10 @@ public sealed record ViewRequest(
     double UndersuppliedMinVelocity,
     double UndersuppliedMaxStockDays,
     bool ShowAboveLevel,
-    bool HideLossMakers = true)
+    bool HideLossMakers = true,
+    ItemGroup Group = ItemGroup.Any,
+    uint ItemType = 0,
+    uint? Wearer = null)
 {
     public static SortKey DefaultSort(CatalogTab tab) => tab switch
     {
@@ -77,6 +80,8 @@ public static class ViewBuilder
                 break;
         }
 
+        if (req.Group != ItemGroup.Any || req.ItemType != 0) rows = rows.Where(r => ItemGroups.Matches(r.ItemType, req.Group, req.ItemType));
+        if (req.Wearer is { } wearer) rows = rows.Where(r => GearWearers.Includes(r.Wearers, wearer));
         if (req.JobFilter != 0) rows = rows.Where(r => r.JobId == req.JobFilter);
         // Scope §3.1: the recipe universe is the jobs you have at >= recipe level unless the toggle says otherwise.
         // When not logged in (no job levels at all) everything shows, so the window is still useful at the title screen.
@@ -139,7 +144,9 @@ public static class ViewBuilder
         Comparison<CatalogRow> cmp = req.Sort switch
         {
             SortKey.Name => (x, y) => CmpS(x.Name, y.Name),
-            SortKey.Level => (x, y) => Cmp(x.Level, y.Level),
+            // Dozens of recipes share a level, most of all at the cap; the better item comes first there.
+            SortKey.Level => (x, y) => Cmp(x.Level, y.Level) is var level and not 0 ? level : Cmp(x.ItemLevel, y.ItemLevel),
+            SortKey.ItemLevel => (x, y) => Cmp(x.HasItemLevel ? x.ItemLevel : null, y.HasItemLevel ? y.ItemLevel : null),
             SortKey.MarginCash => (x, y) => Cmp(est(x)?.MarginCash, est(y)?.MarginCash),
             SortKey.MarginMarket => (x, y) => Cmp(est(x)?.MarginMarket, est(y)?.MarginMarket),
             SortKey.PerDay => (x, y) => Cmp(PerDay(est(x)), PerDay(est(y))),

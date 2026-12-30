@@ -39,6 +39,8 @@ internal static class Program
         public float? Scale { get; init; }
         /// <summary>Right-click here (after the layout has settled) and require that a popup is open in the last frame.</summary>
         public Vector2? RightClickAt { get; init; }
+        /// <summary>The same with the left button.</summary>
+        public Vector2? LeftClickAt { get; init; }
         /// <summary>Press the left button at the first point, release it at the second (after the layout has settled).</summary>
         public (Vector2 From, Vector2 To)? Drag { get; init; }
     }
@@ -84,17 +86,29 @@ internal static class Program
         });
 
         // Right-click on a catalog column header: the built-in column menu (show and hide columns) must open.
-        yield return new("catalog-column-menu", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, RightClickAt = new Vector2(540, 343) };
+        yield return new("catalog-column-menu", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, RightClickAt = new Vector2(540, 260) };
 
         // Dragging a column divider changes that column only: a narrower Mkt margin keeps its whole title and leaves /day as wide as it was, and a wider
         // Item pushes the last columns out of view, where the horizontal scrollbar reaches them.
-        yield return new("catalog-column-narrowed", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(482, 343), new Vector2(470, 343)) };
-        yield return new("catalog-column-widened", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(266, 343), new Vector2(416, 343)) };
+        yield return new("catalog-column-narrowed", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(541, 260), new Vector2(529, 260)) };
+        yield return new("catalog-column-widened", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Drag = (new Vector2(275, 260), new Vector2(425, 260)) };
 
         // Typical use: all recipes, a recipe selected, a cart in progress, owned materials partly on a retainer.
         yield return new("catalog-all-typical", DefaultWidth, DefaultHeight, x => CatalogNow(x));
         yield return new("catalog-all-typical-760x560", MinWidth, MinHeight, x => CatalogNow(x)) { GameOnly = true };
         yield return new("scale150-catalog-all-typical", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, Scale = 1.5f };
+
+        // One item type picked: the group button is lit and the finer type menu sits beside the job menu.
+        yield return new("catalog-type-medicine", DefaultWidth, DefaultHeight, x => CatalogOfType(x, ItemGroup.Medicine, 0, "Tincture", "Potion", "Gemdraught"));
+        yield return new("catalog-type-metal", DefaultWidth, DefaultHeight, x => CatalogOfType(x, ItemGroup.Materials, 49, "Ingot", "Nugget"));
+        yield return new("catalog-type-metal-760x560", MinWidth, MinHeight, x => CatalogOfType(x, ItemGroup.Materials, 49, "Ingot", "Nugget")) { GameOnly = true };
+
+        // The seldom used filters behind their button.
+        yield return new("catalog-filters-menu", DefaultWidth, DefaultHeight, x => CatalogNow(x)) { GameOnly = true, LeftClickAt = new Vector2(560, 200) };
+
+        // Gear: the job menu open (a line per role), and at the smallest window all three menus on one row.
+        yield return new("catalog-armor-job-menu", DefaultWidth, DefaultHeight, x => ArmorForHealer(x)) { GameOnly = true, LeftClickAt = new Vector2(860, 156) };
+        yield return new("catalog-armor-760x560", MinWidth, MinHeight, x => ArmorForHealer(x)) { GameOnly = true };
 
         // Sub-craft ingredient tree. The single-column layout at the minimum width is taller than the
         // minimum window, so it is shown in full (width at the minimum, height extended).
@@ -251,6 +265,30 @@ internal static class Program
         x.P.Inventory.Stored[sage] = [new StoredElsewhere("retainer Wulgaru", 20, true, "Wulgaru"), new StoredElsewhere("the saddlebag", 4)];
         var onion = Fixtures.Item("Thavnairian Onion");
         x.P.Inventory.InBags[onion] = 12;
+    }
+
+    private static ItemTypeFilter Types(Ctx x) =>
+        (ItemTypeFilter)typeof(MainWindow).GetField("_types", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(x.W)!;
+
+    /// <summary>Armor for one job: the job menu and the slot menu side by side.</summary>
+    private static void ArmorForHealer(Ctx x)
+    {
+        CatalogNow(x);
+        Types(x).Select(ItemGroup.Armor, 35);
+        Types(x).SelectWearer(24);
+        x.P.GameData!.TypeNames[35] = "Body";
+        string[] names = ["Courtly Lover's Robe of Healing", "Ceremonial Robe of Healing", "Archeo Kingdom Robe of Healing"];
+        var rows = names.Select((name, i) => x.C.Rows[i] with { Name = name, Level = 100 - (i * 10), ItemLevel = 750 - (i * 95), EquipLevel = 100 - (i * 10), Wearers = GearWearers.Bit(24) }).ToList();
+        Publish(x, CatalogTab.All, rows, null);
+        x.Select(rows[0]);
+    }
+
+    private static void CatalogOfType(Ctx x, ItemGroup group, uint type, params string[] names)
+    {
+        CatalogNow(x);
+        Types(x).Select(group, type);
+        x.P.GameData!.TypeNames[49] = "Metal";
+        Publish(x, CatalogTab.All, x.C.Rows.Where(r => names.Any(n => r.Name.Contains(n, StringComparison.Ordinal))), null);
     }
 
     private static void CartPopulated(Ctx x)
@@ -453,19 +491,20 @@ internal static class Program
             }
 
             // Three frames: window storage, table column widths and the child sizes settle before the one that is kept.
-            var frames = scenario.RightClickAt is null && scenario.Drag is null ? 3 : 10;
+            var frames = (scenario.RightClickAt ?? scenario.LeftClickAt) is null && scenario.Drag is null ? 3 : 10;
             var popupOpen = false;
+            var button = scenario.RightClickAt is null ? 0 : 1;
             for (var frame = 0; frame < frames; frame++)
             {
-                if (scenario.RightClickAt is { } click)
+                if ((scenario.RightClickAt ?? scenario.LeftClickAt) is { } click)
                 {
                     // Frame 3 moves the pointer over the header, 4 presses the right button, 5 releases it; the menu is up from 6.
                     if (frame == 3)
                         io.AddMousePosEvent(click.X, click.Y);
                     if (frame == 4)
-                        io.AddMouseButtonEvent(1, true);
+                        io.AddMouseButtonEvent(button, true);
                     if (frame == 5)
-                        io.AddMouseButtonEvent(1, false);
+                        io.AddMouseButtonEvent(button, false);
                 }
                 if (scenario.Drag is { } drag)
                 {
@@ -493,8 +532,8 @@ internal static class Program
                 ImGui.Render();
             }
 
-            if (scenario.RightClickAt is not null && !popupOpen)
-                throw new InvalidOperationException($"{scenario.Name}: the right-click on the header did not open the column menu.");
+            if ((scenario.RightClickAt ?? scenario.LeftClickAt) is not null && !popupOpen)
+                throw new InvalidOperationException($"{scenario.Name}: the click did not open a menu.");
             var pixels = new byte[scenario.Width * scenario.Height * 4];
             for (var i = 0; i < pixels.Length; i += 4)
             {

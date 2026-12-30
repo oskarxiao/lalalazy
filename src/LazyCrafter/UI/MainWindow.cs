@@ -33,7 +33,7 @@ public sealed partial class MainWindow : Window
 
     private static readonly Destination[] Destinations =
     [
-        new("catalog.all", "All recipes", "Every recipe the character can craft. Search by name, or sort by a column.", "all recipes search craft item", Section.Catalog, CatalogTab.All),
+        new("catalog.all", "All recipes", "Every recipe the character can craft. Pick a type, search by name, or sort by a column.", "all recipes search craft item type food medicine weapons armor accessories tools materials housing", Section.Catalog, CatalogTab.All),
         new("catalog.log", "Not crafted yet", "Recipes the crafting log does not show as crafted, cheapest materials first.", "log completion first craft missing not crafted", Section.Catalog, CatalogTab.LogCompletion),
         new("catalog.under", "Best sellers", "Craftable items that sell every day at a profit and whose stock on the market runs out soon.", "best sellers undersupplied sell stock velocity market profit", Section.Catalog, CatalogTab.Undersupplied),
         new("cart", "Cart & materials", "Adjust craft counts, inspect the shared missing-material ledger, and dispatch the plan.", "cart materials missing dispatch teamcraft", Section.Cart, CatalogTab.All),
@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
     // Catalog view state belongs to the UI thread; computation remains on CatalogService's worker.
     private CatalogTab _tab = CatalogTab.All;
     private uint _jobFilter;
+    private readonly ItemTypeFilter _types = new();
     private bool _hqOnly;
     private float _minVelocity;
     private bool _hideUntradeable;
@@ -111,12 +112,14 @@ public sealed partial class MainWindow : Window
             var y = DrawTopBar(winPos, winSize.X, gutter, state);
             if (_section == Section.Catalog)
             {
-                y = DrawBucketBar(winPos, winSize.X, gutter, y, snap);
+                // The view row names the page already, so the catalog has no header of its own.
+                y = DrawBucketBar(winPos, winSize.X, gutter, y, snap, $"{LiveCount(snap, snapRun)} · {MarketScope}");
                 PushRequest(svc);
             }
-
-            var destination = CurrentDestination;
-            y = DrawPageHeader(winPos, winSize.X, gutter, y, destination, LiveCount(snap, snapRun), LiveSubtext(snap, snapRun));
+            else
+            {
+                y = DrawPageHeader(winPos, winSize.X, gutter, y, CurrentDestination, LiveCount(snap, snapRun), LiveSubtext(snap, snapRun));
+            }
 
             var footerHeight = FooterHeight(winSize.X);
             ImGui.SetCursorPos(new Vector2(0, y));
@@ -197,7 +200,7 @@ public sealed partial class MainWindow : Window
     private void PushRequest(CatalogService svc)
     {
         svc.Request(new ViewRequest(_tab, _jobFilter, _hqOnly, _minVelocity, _hideUntradeable, _search, _sort, _descending,
-            _plugin.Config.UndersuppliedMinVelocity, _plugin.Config.UndersuppliedMaxStockDays, _plugin.Config.ShowAboveLevel, _plugin.Config.HideLossMakers));
+            _plugin.Config.UndersuppliedMinVelocity, _plugin.Config.UndersuppliedMaxStockDays, _plugin.Config.ShowAboveLevel, _plugin.Config.HideLossMakers, _types.Group, _types.ItemType, _types.Wearer));
     }
 
     private void OnTabChanged(CatalogTab tab)
@@ -253,7 +256,7 @@ public sealed partial class MainWindow : Window
         switch (_section)
         {
             case Section.Catalog:
-                return $"{_plugin.Catalog.View.Rows.Count:N0} shown · {snap.Cart.Count} in cart";
+                return $"{_plugin.Catalog.View.Rows.Count:N0} recipes · {snap.Cart.Count} in cart";
             case Section.Cart:
                 return $"{snap.Cart.Count} recipes · {snap.CartTotals.Missing.Count()} missing";
             case Section.Run:
@@ -269,12 +272,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private string MarketScope => _plugin.Prices.Scope.Length == 0 ? "no market scope" : _plugin.Prices.Scope;
+
     private string LiveSubtext(CatalogSnapshot snap, RunSnapshot run)
     {
-        var scope = _plugin.Prices.Scope.Length == 0 ? "no market scope" : _plugin.Prices.Scope;
+        var scope = MarketScope;
         return _section switch
         {
-            Section.Catalog => _plugin.Catalog.Busy ? "Computing" : scope,
             Section.Cart => snap.Cart.Count == 0 ? "add from the Catalog" : snap.CartTotals.Missing.Any() ? "materials missing" : "materials ready",
             Section.Run => run.State == RunState.Idle ? "" : scope,
             Section.Settings => scope,

@@ -37,6 +37,10 @@ public sealed class LuminaGameData : IGameData
     private readonly HashSet<uint> _desynthable = new();
     private readonly HashSet<uint> _canBeHq = new();
     private readonly Dictionary<uint, string> _jobAbbr = new();
+    private readonly Dictionary<uint, uint> _itemType = new();         // itemId -> ItemUICategory
+    private readonly Dictionary<uint, string> _typeNames = new();
+    private Dictionary<uint, ulong> _wearers = new();
+    private readonly Dictionary<uint, (int Item, int Equip)> _itemLevels = new();
     private readonly Func<uint, GatherInfo?>? _gbr;
     private Func<uint, bool?>? _marketableOverride;
 
@@ -77,6 +81,14 @@ public sealed class LuminaGameData : IGameData
     public bool IsDesynthable(uint itemId) => _desynthable.Contains(itemId);
     /// <summary>Whether the item can exist in high quality (<c>Item.CanBeHq</c>) - the UI only evaluates an HQ price row for these.</summary>
     public bool CanBeHq(uint itemId) => _canBeHq.Contains(itemId);
+    /// <summary>The item's <c>ItemUICategory</c> row id, 0 when unknown.</summary>
+    public uint ItemType(uint itemId) => _itemType.TryGetValue(itemId, out var t) ? t : 0;
+    /// <summary>The item level, and the level needed to equip it; 0 when unknown.</summary>
+    public (int Item, int Equip) ItemLevels(uint itemId) => _itemLevels.GetValueOrDefault(itemId);
+    /// <summary>Who a piece of gear is for, a bit per job (<see cref="GearWearers"/>); 0 for anything else.</summary>
+    public ulong Wearers(uint itemId) => _wearers.TryGetValue(itemId, out var w) ? w : 0;
+    /// <summary>The game's name for an item type ("Meal", "Head"), in the client language.</summary>
+    public string ItemTypeName(uint itemType) => _typeNames.TryGetValue(itemType, out var n) ? n : $"#{itemType}";
     /// <summary>ClassJob abbreviation (CRP, BSM, ...) from the sheet; the row id as text when unknown.</summary>
     public string JobAbbr(uint classJobId) => _jobAbbr.TryGetValue(classJobId, out var a) ? a : classJobId.ToString();
 
@@ -124,6 +136,7 @@ public sealed class LuminaGameData : IGameData
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var g = new LuminaGameData(gbr);
         g.LoadItems(data);
+        g._wearers = GearSheets.LoadWearers(data);
         g.LoadRecipes(data, log);
         g.LoadShops(data, log);
         g.LoadGathering(data, log);
@@ -155,6 +168,8 @@ public sealed class LuminaGameData : IGameData
             var name = item.Name.ExtractText();
             if (string.IsNullOrEmpty(name)) continue;
             _names[item.RowId] = name;
+            _itemType[item.RowId] = item.ItemUICategory.RowId;
+            _itemLevels[item.RowId] = ((int)item.LevelItem.RowId, item.LevelEquip);
             // The game's own plural, for currency prices ("1,500 Storm Seals", not "1,500 Storm Seal").
             // Only kept when it differs, so the dictionary stays small and a missing plural is falsy.
             // The sheet stores plurals lower-case ("Ixali oaknots"); the singular carries the display
@@ -168,6 +183,11 @@ public sealed class LuminaGameData : IGameData
             if (item.ItemSearchCategory.RowId > 0 && !item.IsUntradable) _marketable.Add(item.RowId);
             if (item.Desynth > 0) _desynthable.Add(item.RowId);
             if (item.CanBeHq) _canBeHq.Add(item.RowId);
+        }
+        foreach (var type in Sheet<ItemUICategory>(data))
+        {
+            var name = type.Name.ExtractText();
+            if (!string.IsNullOrEmpty(name)) _typeNames[type.RowId] = name;
         }
         foreach (var job in Sheet<ClassJob>(data))
         {

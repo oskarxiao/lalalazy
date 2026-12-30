@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using LalaUiKit;
 using LazyCrafter.Catalog;
+using LazyCrafter.Core;
 using LazyCrafter.Core.Model;
 
 namespace LazyCrafter.UI;
@@ -15,12 +16,16 @@ public sealed class CatalogTable
     private readonly Dictionary<CatalogTab, (float Width, int Shown)> _fitted = new();
     private const float MinItemWidth = 120;
 
+    /// <summary>The item type filter the table last showed; another one starts at the top of its list.</summary>
+    private (ItemGroup Group, uint ItemType, uint? Wearer) _shownType;
+
     // Header text, sort key, kind of column and the sample text that sizes it. Priority 0 is always shown; higher
     // numbers are dropped first when the card is too narrow, so no column is ever cut in half.
     private enum Col
     {
         Item,
         Lvl,
+        ItemLvl,
         MarginCash,
         MarginMarket,
         PerDay,
@@ -41,6 +46,7 @@ public sealed class CatalogTable
     [
         new(Col.Item, "Item", SortKey.Name, "", 0),
         new(Col.Lvl, "Lvl", SortKey.Level, "100", 2),
+        new(Col.ItemLvl, "iLvl", SortKey.ItemLevel, "888", 2, ImGuiTableColumnFlags.PreferSortDescending),
         new(Col.MarginCash, "Margin", SortKey.MarginCash, "<-888,888", 2),
         new(Col.MarginMarket, "Mkt margin", SortKey.MarginMarket, "<-888,888", 6),
         new(Col.PerDay, "/day", SortKey.PerDay, "8,888,888", 1, ImGuiTableColumnFlags.PreferSortDescending),
@@ -90,15 +96,15 @@ public sealed class CatalogTable
             }
 
             var cardTop = ImGui.GetCursorScreenPos().Y - CrafterChrome.CardPadding;
-            var caption = view.Generation != snap.Generation
-                ? $"Updating · showing {rows.Count:N0} rows while the new view is computed"
-                : tab == CatalogTab.Undersupplied && _plugin.Catalog.Scan is { } running
-                    ? $"{rows.Count:N0} recipes so far · {running.Done:N0} of {running.Total:N0} items checked{(running.Failed ? " · the market did not answer, retrying within a minute" : "")}"
-                    : $"{rows.Count:N0} recipes · select for ingredients · right-click for cart actions";
-            var captionPos = ImGui.GetCursorScreenPos();
-            var captionWidth = CrafterChrome.Avail();
-            CrafterChrome.DrawFitted(ImGui.GetWindowDrawList(), captionPos, caption, captionWidth, Theme.TextSecondary, Theme.SecondaryScale);
-            CrafterChrome.Advance(captionPos, captionWidth, CrafterChrome.LineHeight(Theme.SecondaryScale), 2 * Theme.Unit);
+            // The number of recipes stands in the view row above; only an unfinished market scan needs words here.
+            if (tab == CatalogTab.Undersupplied && _plugin.Catalog.Scan is { } running)
+            {
+                var caption = $"{rows.Count:N0} recipes so far · {running.Done:N0} of {running.Total:N0} items checked{(running.Failed ? " · the market did not answer, retrying within a minute" : "")}";
+                var captionPos = ImGui.GetCursorScreenPos();
+                var captionWidth = CrafterChrome.Avail();
+                CrafterChrome.DrawFitted(ImGui.GetWindowDrawList(), captionPos, caption, captionWidth, Theme.TextSecondary, Theme.SecondaryScale);
+                CrafterChrome.Advance(captionPos, captionWidth, CrafterChrome.LineHeight(Theme.SecondaryScale), 2 * Theme.Unit);
+            }
 
             var tableWidth = CrafterChrome.Avail();
             var specs = BuildSpecs(tab, extra);
@@ -120,12 +126,18 @@ public sealed class CatalogTable
                       | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingFixedFit;
             // Resizable columns draw a divider between every column; keep those quieter than the row rules.
             ImGui.PushStyleColor(ImGuiCol.TableBorderLight, Theme.SurfaceBorder with { W = 0.4f });
-            if (!ImGui.BeginTable($"##crafter_catalog_v3_{tab}", specs.Count, flags, new Vector2(tableWidth, height)))
+            if (!ImGui.BeginTable($"##crafter_catalog_v4_{tab}", specs.Count, flags, new Vector2(tableWidth, height)))
             {
                 ImGui.PopStyleColor();
                 return;
             }
 
+            var type = (view.Request.Group, view.Request.ItemType, view.Request.Wearer);
+            if (_shownType != type)
+            {
+                _shownType = type;
+                ImGui.SetScrollY(0);
+            }
             ImGui.TableSetupScrollFreeze(1, 1);
             for (var i = 0; i < specs.Count; i++)
             {
@@ -311,7 +323,9 @@ public sealed class CatalogTable
             ImGui.PopStyleColor();
         if (ImGui.IsItemHovered())
         {
-            var tooltip = $"{row.Name} · {row.Job} {row.Level}";
+            var tooltip = $"{row.Name} · {row.Job} {row.Level} recipe";
+            if (row.HasItemLevel)
+                tooltip += $"\nItem level {row.ItemLevel}" + (row.IsGear ? $" · equip level {row.EquipLevel}" : "");
             if (view.BetterHq.Contains(row.RecipeId))
                 tooltip += "\nHQ earns more than NQ; the numbers are for HQ";
             if (!row.Marketable)
@@ -324,7 +338,7 @@ public sealed class CatalogTable
                 tooltip += "\nSome materials are unpriced; costs are a lower bound";
             if (row.MissingSummary.Length > 0)
                 tooltip += "\nMissing: " + row.MissingSummary;
-            ImGui.SetTooltip(tooltip);
+            ImGui.SetTooltip(tooltip + "\nRight-click for cart actions");
         }
         if (ImGui.BeginPopupContextItem("##recipe_context"))
         {
@@ -369,6 +383,8 @@ public sealed class CatalogTable
         }
         if (Next(Col.Lvl))
             RightText(row.Level.ToString());
+        if (Next(Col.ItemLvl))
+            RightText(row.HasItemLevel ? row.ItemLevel.ToString() : "-", row.HasItemLevel ? Theme.TextPrimary : Theme.TextSecondary);
         if (Next(Col.MarginCash))
             Gil(estimate?.MarginCash, estimate);
         if (Next(Col.MarginMarket))

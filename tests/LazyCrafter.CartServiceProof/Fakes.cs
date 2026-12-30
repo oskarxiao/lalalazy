@@ -182,6 +182,9 @@ namespace LazyCrafter.Adapters
 
         public string ItemName(uint itemId) => $"#{itemId}";
         public bool CanBeHq(uint itemId) => false;
+        public uint ItemType(uint itemId) => 0;
+        public ulong Wearers(uint itemId) => 0;
+        public (int Item, int Equip) ItemLevels(uint itemId) => default;
         public bool IsDesynthable(uint itemId) => false;
         public string JobAbbr(uint jobId) => jobId.ToString();
         public IEnumerable<RecipeRow> Recipes() => _data.Recipes();
