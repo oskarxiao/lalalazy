@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Plugin.Ipc;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using LazyHunt.Core;
 using LazyHunt.Game;
@@ -16,9 +17,6 @@ namespace LazyHunt;
 /// </summary>
 internal sealed class HuntService : IDisposable
 {
-    /// <summary>A visible mark farther than this is still reached by the normal (mounted, flying) route.</summary>
-    private const float FlyWithin = 30f;
-
     private const long WorldChangeTimeoutMs = 180_000;
     private const long InstanceChangeTimeoutMs = 60_000;
     private const long NotFoundAfterArriveMs = 20_000;
@@ -49,6 +47,8 @@ internal sealed class HuntService : IDisposable
     private readonly LifestreamIpc _lifestream;
     private readonly GluttonyIpc _gluttony;
     private readonly MappingTheRealmIpc _mtr;
+    private readonly ICallGateSubscriber<bool> _mtrIsReady;
+    private readonly ICallGateSubscriber<Task> _mtrStopAsync;
 
     private readonly Dictionary<string, long> _skipUntil = new(StringComparer.Ordinal);
     private long _nextSlowRefresh;
@@ -60,6 +60,7 @@ internal sealed class HuntService : IDisposable
     private bool _engaged;
     private long _arrivedAt;
     private int _attempts;
+    private bool _retryWithLanding;
 
     private ActionKind _action;
     private long _actionStarted;
@@ -91,6 +92,8 @@ internal sealed class HuntService : IDisposable
         _lifestream = new LifestreamIpc(Plugin.Pi);
         _gluttony = new GluttonyIpc(Plugin.Pi, Plugin.Log);
         _mtr = new MappingTheRealmIpc(Plugin.Pi);
+        _mtrIsReady = Plugin.Pi.GetIpcSubscriber<bool>("MappingTheRealm.IsReady");
+        _mtrStopAsync = Plugin.Pi.GetIpcSubscriber<Task>("MappingTheRealm.StopAsync");
     }
 
     public bool Running { get; private set; }
@@ -149,6 +152,7 @@ internal sealed class HuntService : IDisposable
         Paused = false;
         _current = null;
         _engaged = false;
+        _retryWithLanding = false;
         Status = reason;
     }
 
@@ -292,6 +296,10 @@ internal sealed class HuntService : IDisposable
             return;
         }
 
+        var inFlight = InFlight();
+        var mounted = Mounted();
+        var markRouteActive = _action == ActionKind.MarkRoute && _route is { IsCompleted: false };
+        var markRouteFinished = _action == ActionKind.MarkRoute && _route is { IsCompletedSuccessfully: true };
         var inputs = new TravelInputs
         {
             Player = place,
@@ -303,10 +311,12 @@ internal sealed class HuntService : IDisposable
             MarkVisible = visible,
             Gap = gap,
             EngageRange = range,
+            Mounted = mounted,
+            InFlight = inFlight,
+            MarkRouteActive = markRouteActive,
+            MarkRouteFinished = markRouteFinished,
         };
         var step = TravelPlanner.Next(inputs);
-        if (step == HuntStep.Approach && gap > FlyWithin)
-            step = HuntStep.RouteToMark;
 
         var where = $"{mark.Name} ({_data.WorldName(mark.WorldId)}, {_data.ZoneName(mark.TerritoryId)}{(mark.Instance != 0 ? $" {mark.Instance}" : "")}, {mark.HpPercent:0}%)";
         if (step != HuntStep.Fight)
@@ -363,7 +373,9 @@ internal sealed class HuntService : IDisposable
                     break;
                 }
                 Route(ActionKind.ZoneRoute, mark, Vector3.Zero, now, $"Travelling to {_data.ZoneName(mark.TerritoryId)}. Target: {where}.",
-                    token => _mtr.PathToTerritoryAsync(mark.TerritoryId, token));
+                    token => _mtr.PathToTerritoryAsync(mark.TerritoryId, token),
+                    landStart: token => _mtr.PathToAreaAsync(place.TerritoryId, local.Position, 10f, false, token,
+                        new MovementOptions { LandAndDismount = true }));
                 break;
 
             case HuntStep.GoToAetheryte:
@@ -375,7 +387,9 @@ internal sealed class HuntService : IDisposable
                     break;
                 }
                 Route(ActionKind.AetheryteRoute, mark, Vector3.Zero, now, $"Going to the aetheryte to change instance. Target: {where}.",
-                    token => _mtr.PathToInteractableAsync(mark.TerritoryId, aetheryte, token));
+                    token => _mtr.PathToInteractableAsync(mark.TerritoryId, aetheryte, token),
+                    landStart: token => _mtr.PathToAreaAsync(place.TerritoryId, local.Position, 10f, false, token,
+                        new MovementOptions { LandAndDismount = true }));
                 break;
             }
 
@@ -422,9 +436,11 @@ internal sealed class HuntService : IDisposable
                     Status = $"Looking for {mark.Name} around the reported spot.";
                     break;
                 }
+                Task StartMarkRoute(CancellationToken token) => _mtr.PathToAreaAsync(mark.TerritoryId, target, 10f, false, token,
+                    new MovementOptions { LandAndDismount = true });
                 Route(ActionKind.MarkRoute, mark, target, now, $"Heading to {where}.",
-                    token => _mtr.PathToAreaAsync(mark.TerritoryId, target, 10f, false, token), restartIfMoved: moved,
-                    keepFighting: inCombat && _engaged);
+                    StartMarkRoute, restartIfMoved: moved,
+                    keepFighting: inCombat && _engaged, landStart: StartMarkRoute);
                 break;
             }
 
@@ -438,15 +454,17 @@ internal sealed class HuntService : IDisposable
                 var radius = reach + npc.HitboxRadius + local.HitboxRadius - 0.5f;
                 Route(ActionKind.Approach, mark, target, now, $"Closing in on {where}.",
                     token => _mtr.PathToAreaAsync(mark.TerritoryId, target, radius, false, token,
-                        new MovementOptions { UseMount = false, UseFlight = false }),
-                    restartIfMoved: moved, keepFighting: inCombat || _engaged);
+                        new MovementOptions { UseMount = false, UseFlight = false, LandAndDismount = true }),
+                    restartIfMoved: moved, keepFighting: inCombat || _engaged,
+                    landStart: token => _mtr.PathToAreaAsync(mark.TerritoryId, target, radius, false, token,
+                        new MovementOptions { LandAndDismount = true }));
                 break;
             }
 
             case HuntStep.Fight:
-                if (Mounted())
+                if (TravelPlanner.FightMount(mounted, inFlight, _dismountSince == 0 ? 0 : now - _dismountSince, DismountFallbackMs) != FightMountAction.Engage)
                 {
-                    LandAndDismount(mark, npc!, local, reach, now, where);
+                    LandAndDismount(mark, npc!, local, reach, now, where, inFlight);
                     break;
                 }
                 _dismountSince = 0;
@@ -486,13 +504,29 @@ internal sealed class HuntService : IDisposable
     }
 
     /// <summary>
-    ///     In reach but still mounted (Gluttony does not fight from a mount): press Dismount, which also lands a
-    ///     flying mount. If that has not worked after a few seconds, ask Mapping The Realm for an unmounted,
-    ///     unflown route next to the mark, which lands and dismounts on its own.
+    ///     In reach but still mounted (Gluttony does not fight from a mount): while flying, ask Mapping The Realm
+    ///     to land and dismount immediately (Dismount does nothing in flight). When grounded-but-mounted, press
+    ///     Dismount first and fall back to Mapping The Realm if it has not dismounted after a few seconds.
     /// </summary>
-    private void LandAndDismount(HuntMark mark, IBattleChara npc, IGameObject local, float reach, long now, string where)
+    private void LandAndDismount(HuntMark mark, IBattleChara npc, IGameObject local, float reach, long now, string where, bool inFlight)
     {
         Status = $"Landing to fight {where}.";
+        var target = npc.Position;
+        var radius = reach + npc.HitboxRadius + local.HitboxRadius - 0.5f;
+        Task StartLanding(CancellationToken token) => _mtr.PathToAreaAsync(mark.TerritoryId, target, radius, false, token,
+            new MovementOptions { LandAndDismount = true });
+
+        if (inFlight)
+        {
+            _dismountSince = 0;
+            Route(ActionKind.LandRoute, mark, target, now, $"Landing to fight {where}.", StartLanding, landStart: StartLanding);
+            return;
+        }
+
+        // Grounded-but-mounted: let an in-progress landing route finish its own dismount.
+        if (_action == ActionKind.LandRoute && _route is { IsCompleted: false })
+            return;
+
         if (_dismountSince == 0)
         {
             _dismountSince = now;
@@ -502,7 +536,7 @@ internal sealed class HuntService : IDisposable
                 _action = ActionKind.None;
             }
         }
-        if (now - _dismountSince < DismountFallbackMs)
+        if (TravelPlanner.FightMount(mounted: true, inFlight: false, now - _dismountSince, DismountFallbackMs) == FightMountAction.PressDismount)
         {
             if (now >= _nextDismount)
             {
@@ -511,11 +545,7 @@ internal sealed class HuntService : IDisposable
             }
             return;
         }
-        var target = npc.Position;
-        var radius = reach + npc.HitboxRadius + local.HitboxRadius - 0.5f;
-        Route(ActionKind.LandRoute, mark, target, now, $"Landing to fight {where}.",
-            token => _mtr.PathToAreaAsync(mark.TerritoryId, target, radius, false, token,
-                new MovementOptions { UseMount = false, UseFlight = false }));
+        Route(ActionKind.LandRoute, mark, target, now, $"Landing to fight {where}.", StartLanding, landStart: StartLanding);
     }
 
     private static unsafe void UseDismount()
@@ -532,8 +562,10 @@ internal sealed class HuntService : IDisposable
         }
     }
 
+    private static bool InFlight() => Plugin.Condition[ConditionFlag.InFlight];
+
     private static bool Mounted() =>
-        Plugin.Condition[ConditionFlag.Mounted] || Plugin.Condition[ConditionFlag.InFlight];
+        Plugin.Condition[ConditionFlag.Mounted] || InFlight();
 
     private void KeepFighting(IBattleChara npc)
     {
@@ -544,7 +576,7 @@ internal sealed class HuntService : IDisposable
     }
 
     private void Route(ActionKind kind, HuntMark mark, Vector3 target, long now, string status, Func<CancellationToken, Task> start,
-        bool restartIfMoved = false, bool keepFighting = false)
+        bool restartIfMoved = false, bool keepFighting = false, Func<CancellationToken, Task>? landStart = null)
     {
         Status = status;
         if (_action == kind && _route != null)
@@ -559,11 +591,13 @@ internal sealed class HuntService : IDisposable
             {
                 var why = _route.Exception?.GetBaseException().Message ?? "cancelled";
                 _route = null;
-                if (++_attempts >= 3)
+                var retry = TravelPlanner.OnRouteFault(++_attempts, Mounted(), InFlight());
+                if (retry == RouteRetryAction.Skip)
                 {
                     FinishMark($"Skipped {mark.Name}: Mapping The Realm could not route ({why}).", SkipFailedMs);
                     return;
                 }
+                _retryWithLanding = retry == RouteRetryAction.LandingRoute;
                 Log($"Route failed ({why}); retrying.");
                 _nextRouteAllowed = now + 2000;
             }
@@ -593,9 +627,11 @@ internal sealed class HuntService : IDisposable
         if (!keepFighting)
             _gluttony.Pause();
         _cts = new CancellationTokenSource();
+        var useLanding = _retryWithLanding && landStart != null && Mounted();
+        _retryWithLanding = false;
         try
         {
-            _route = start(_cts.Token);
+            _route = (useLanding ? landStart! : start)(_cts.Token);
         }
         catch (Exception ex)
         {
@@ -615,7 +651,10 @@ internal sealed class HuntService : IDisposable
     private void SetAction(ActionKind kind, long now)
     {
         if (_action != kind)
+        {
             _attempts = 0;
+            _retryWithLanding = false;
+        }
         _action = kind;
         _actionStarted = now;
     }
@@ -686,6 +725,7 @@ internal sealed class HuntService : IDisposable
         _engaged = false;
         _arrivedAt = 0;
         _attempts = 0;
+        _retryWithLanding = false;
         _dismountSince = 0;
         _action = ActionKind.None;
         Log($"Going after {mark.Name}: {_data.WorldName(mark.WorldId)}, {_data.ZoneName(mark.TerritoryId)}{(mark.Instance != 0 ? $" instance {mark.Instance}" : "")}, {mark.HpPercent:0}% HP.");
@@ -701,6 +741,7 @@ internal sealed class HuntService : IDisposable
             _gluttony.Pause();
         _current = null;
         _engaged = false;
+        _retryWithLanding = false;
         _dismountSince = 0;
         Status = message;
         Log(message);
@@ -750,10 +791,10 @@ internal sealed class HuntService : IDisposable
         string? mtrProblem = null;
         try
         {
-            if (!_mtr.IsAvailable)
-                mtrProblem = "Mapping The Realm is not installed or not loaded.";
-            else if (_mtr.ApiVersion < 6)
-                mtrProblem = "Mapping The Realm is too old (needs IPC version 6 or later).";
+            var available = _mtr.IsAvailable;
+            var apiVersion = available ? _mtr.ApiVersion : 0;
+            var hasV2 = available && (_mtrIsReady.HasFunction || _mtrStopAsync.HasFunction);
+            mtrProblem = MtrCompatibility.Problem(available, apiVersion, hasV2);
         }
         catch (Exception ex)
         {

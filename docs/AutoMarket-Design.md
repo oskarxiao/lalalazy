@@ -469,3 +469,62 @@ price, unchanged from before.
 
 **Rollback:** repoint `TestingAssemblyVersion` and `DownloadLinkTesting` at the 0.2.7.0 build
 (last-known-good testing), push `main`; production stays pinned at 0.1.68.0 throughout.
+
+## 15. Amendment (0.2.8.34): `PriceLow`-only vendor floor, HQ non-gear vendoring, and live Compare Prices backstop
+
+**Root cause revisited:** The 2026-09-27 over-vendoring losses were caused specifically by
+`ItemVendorPrice.UnitFor` returning `Item.PriceMid` (the NPC retail price / `99,999` crafted-item
+sentinel) for HQ items. `Item.PriceLow` is the actual NPC vendor sell payout per unit across the
+Item sheet (no `99,999` sentinels exist in `PriceLow`; Allagan Platinum Piece = 10,000, Clear
+Demimateria III = 5,000, Battlecraft Demimateria III = 500, crafted materials = 1–32).
+
+**Changes in 0.2.8.34:**
+1. **`ItemVendorPrice.UnitFor` never reads `PriceMid`.** It always returns `PriceLow`.
+2. **Bounded `PriceLow` vendor floor:** On confirmed home-world quotes (or live home-world
+   Compare Prices), a non-equippable item with `0 < PriceLow <= 10,000` whose 5%-taxed market
+   unit net is `<= PriceLow` routes to the vendor leg (or pulls & vendors) even when stack total
+   exceeds `ThresholdGil`. The 10,000 gil unit cap covers Allagan pieces, Demimateria, mats,
+   food, and furnishings while excluding million-gil housing permits and any synthetic sentinel.
+3. **HQ non-gear vendoring:** Confirmed home-world HQ non-gear items at/below `ThresholdGil` or
+   at/below `PriceLow` may now take the vendor leg. Equippable gear (`EquipSlotCategory != 0`)
+   remains strictly protected, and `MarketPull.Plan` enforces the same predicate so protected or
+   unvendorable listings are never pulled into a pull-hold-relist cycle.
+4. **Live Compare Prices backstop (`PostCompareGate`):** Listings created without a fresh
+   home-world Universalis quote (0.2.8.0 polarity) are re-checked in `SetNewPrice` against the
+   live home-world board before `RetainerSell` is confirmed. Failures cancel `RetainerSell` and,
+   during Auto-Market sessions, withdraw and vendor (or hold for non-vendorable placeholders)
+   before `VendorLeg` runs.
+5. **Single-listing crash/bait guard (`PriceMath.SelectReferenceListing`):** Shared across live
+   Compare Prices, Universalis pricing, and `MarketGate.CheapestUnitPrice`; skips an isolated
+   non-own listing that sits strictly under half of the next same-quality listing by at least
+   100 gil.
+6. **Cases:** 198–207 in `tests/LazyMarketCompanion.Harness/PricingVendorFixCases.cs`.
+
+**Amendment (0.2.8.35):** a price update may only be cancelled for a pull that can happen.
+`SetNewPrice` reserves the destination (`PostComparePull.ChooseTarget`) before `PostCompareGate`
+judges the price. A rule with `SellFromRetainer` off only ever gets its stack back in the bags. A
+placeholder that is not being withdrawn always gets a real price: the board price, or
+`ItemVendorPrice.MarketBreakEvenUnitPrice` when the board is at or below the vendor floor
+(`AcceptAtVendorFloor`). Cases: 208.
+
+**Amendment (0.2.8.36): only a market price is judged, and a refused pull is re-priced.**
+
+- **The gate judges the board price.** Per-item MinPrice and MaxPrice shape the price that is
+  written, never the price that is judged or cached (`PostComparePrice.ToJudge` / `ToWrite`). A
+  MaxPrice at or below the vendor payout on a board above it pulls nothing: a placeholder is written
+  at the MaxPrice, an existing listing keeps its price.
+- **An own listing is not the market.** The reference listing's own-retainer flag travels with the
+  price (and its cached copy) into `PostCompareGate`, which then behaves as if the listing could not
+  be pulled. `MarketGate.Decide` returns `List` for the same reference, and the gate's sight count
+  does not report such an item as checked. Because the value gate and the pull pass share `Decide`,
+  an item whose cheapest listing is an own one (a price tie with another seller included) is neither
+  vendored nor pulled.
+- **A refused pull** (`BeginPull` failed) no longer leaves a placeholder: after the pulls and before
+  the vendor leg, each such listing still at a placeholder is found on the sell list and priced again
+  with pulling off for its slot (`RefusedPull`). A slot still at the placeholder afterwards, or with
+  no identifiable row, is named in one warning.
+- **Unknown row:** the single-item hotkey checks the open price against the placeholder of every
+  listing of the item and quality (`PlaceholderPrice.IsPlaceholderForAny`).
+- **Known limitation:** a pull the game accepted but that never clears within the wait window is
+  treated as before (it may only be late). It is not re-priced.
+- Cases: 209-214.

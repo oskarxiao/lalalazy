@@ -1,4 +1,18 @@
-﻿## v0.1.0.4 (2026-12-29) [testing]
+﻿## v0.1.0.8 (2026-12-30) [testing]
+- Mapping The Realm 2.0 or later is now required. Version 1.x cannot land and dismount on request, so the character could stay in the air above a mark. With 1.x installed, the plugin check line asks for the update.
+
+## v0.1.0.7 (2026-12-29) [testing]
+- Fixed A-rank marks reached by flight being skipped: the initial flight route now runs to completion and lands before handing off to the on-foot approach, instead of cancelling mid-air into a ground-only route.
+- Fixed combat engagement while still airborne: when the character enters engage range while flying, LazyHunt asks Mapping The Realm to land and dismount instead of pressing Dismount in mid-air; Dismount is now used only when grounded on a mount.
+- Route retries while mounted or airborne now request a landing route rather than repeating the same ground-only call from the air.
+
+## v0.1.0.6 (2026-12-29) [testing]
+- Consolidated the Mapping The Realm 2.0+ IPC client with the shared suite helper (no behavior change).
+
+## v0.1.0.5 (2026-12-29) [testing]
+- Fixed Mapping The Realm 2.0+ being rejected as too old: Mapping The Realm 2.0 reset its IPC API version to 1; LazyHunt now accepts Mapping The Realm 2.0+ alongside 1.x (API 6+).
+
+## v0.1.0.4 (2026-12-29) [testing]
 - Fixed: Installed Plugins testing opt-in now works (packaged manifest carries RepoUrl).
 
 ## v0.1.0.3 (2026-11-30) [testing]

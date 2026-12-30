@@ -1,4 +1,41 @@
-﻿## v0.2.8.33 (2026-12-29) [testing]
+﻿## v0.2.8.36 (2026-12-30) [testing]
+### Fixed
+- A per-item maximum price no longer sends stock to the vendor. The check after Compare Prices now judges the price on the board, and the limit only changes the price that is written. When the maximum is at or below the vendor payout and the board is above it, a new listing is priced at the maximum and an existing listing keeps its price (AutoMarket/PostCompareGate.cs, MarketAutomation.cs).
+- A listing on one of the character's own retainers is no longer treated as the market price. When the reference listing is an own listing, nothing is pulled or vendored because of it, either before listing or after Compare Prices (AutoMarket/MarketGate.cs, AutoMarket/PostCompareGate.cs, MarketBoardHandler.cs, MarketAutomation.cs).
+- The list of the character's own retainers is now recorded on the full sweep and AutoRetainer runs too, so a new retainer's listings are recognised as own listings there (MarketAutomation.cs).
+- When the game refuses to withdraw a rejected listing, a new listing no longer stays at the 999,999,999 gil placeholder. It is priced again without pulling, and a warning in the log names the slot if the placeholder is still there afterwards (AutoMarket/PostCompareGate.cs, MarketAutomation.cs).
+- The single-item price hotkey recognises the placeholder of a stack when the same item has more than one listing (AutoMarket/PlaceholderPrice.cs, MarketAutomation.cs).
+### Notes
+- Untried build: tested offline, not yet in the game.
+- Testing channel only; the production channel is unchanged.
+
+## v0.2.8.35 (2026-12-30) [testing]
+### Fixed
+- New listings no longer stay at the 999,999,999 gil placeholder when the live price is too low and neither the retainer nor the inventory has room to take the stack back. The plugin now checks for room first; without room, the listing gets the market price, or a price just above the vendor payout when the market pays less than a vendor (AutoMarket/PostCompareGate.cs, MarketAutomation.cs).
+- Items set to sell only from the inventory are no longer moved into the retainer's inventory when a new listing is withdrawn. They go back to the inventory, where Auto-Market can list them again (AutoMarket/PostCompareGate.cs, MarketAutomation.cs).
+- Auto Pinch on its own now prices a leftover placeholder listing even when the market pays less than a vendor, at a price just above the vendor payout. Before, it left the placeholder in place (AutoMarket/PostCompareGate.cs).
+- The configured default price is no longer remembered as a market price. Before, a second listing of the same item on the same retainer could be judged on it and sent to the vendor without a real market price (MarketAutomation.cs).
+### Notes
+- Untried build: tested offline, not yet in the game.
+- Testing channel only; the production channel is unchanged.
+
+## v0.2.8.34 (2026-12-29) [testing]
+### Fixed
+- Vendor payouts and the vendor floor now use the Item sheet's actual NPC sell value (`PriceLow`) exclusively rather than `PriceMid`. Confirmed home-world non-gear items whose 5%-taxed market board net per unit is at or below `PriceLow` (capped at 10,000 gil/unit, covering Allagan pieces, Demimateria, materials, food, and furnishings while excluding housing permits) are routed to the retainer vendor leg instead of selling at a guaranteed loss (AutoMarket/VendorPlanner.cs, AutoMarket/VendorPolicy.cs, AutoMarket/MarketGate.cs).
+- Added a live-board value-gate and vendor-floor backstop after Compare Prices before confirming a price. When a live home-world board check reveals that a listing falls at or below the value-gate threshold (evaluated across total sellable stock) or the `PriceLow` vendor floor, the price dialog is cancelled instead of confirming the bad price; inside an Auto-Market session the slot is withdrawn after the pinch pass and vendored (or held back in inventory for newly listed equippable or unvendorable placeholders) in the same session. Items with explicit per-item minimum price limits or fixed prices stay protected from automated vendoring and pulling (AutoMarket/PostCompareGate.cs, AutoMarket/MarketPull.cs, AutoMarket/AutoMarketService.cs, MarketAutomation.cs).
+- Confirmed below-threshold or below-vendor-floor HQ non-gear items are now eligible for the retainer vendor leg now that vendor estimates never read `PriceMid`. Equippable gear remains protected from auto-vendoring, and the market pull pass enforces the same vendor-eligibility checks (skipping gear, unvendorable items, fixed prices, and explicit minimum-price limits) so listings are no longer pulled into a pull-hold-relist loop (AutoMarket/VendorPolicy.cs, AutoMarket/VendorPlanner.cs, AutoMarket/MarketPull.cs).
+- Added a single-listing crash/bait outlier guard shared across live Compare Prices (with batch-of-10 buffering), Universalis pricing, and the value gate: when at least two same-quality listings exist and the cheapest non-own listing sits strictly under half of the next listing by at least 100 gil, the isolated outlier is skipped in favor of the next listing (AutoMarket/PriceMath.cs, MarketBoardHandler.cs, UniversalisPriceProvider.cs, AutoMarket/MarketGate.cs).
+- Multi-unit placeholder prices clamped by the market board's 999,999,999 gil listing-total cap (such as 499,999,999 for stacks of 2) are now recognized across pre-flight, new-only scans, and price confirmation, and slots freshly listed at a placeholder in the current pass are always marked for pricing even if container prices lag by a tick (AutoMarket/PlaceholderPrice.cs, AutoMarket/SellListRows.cs, MarketAutomation.cs).
+- Raised the home-world value-gate Universalis query depth from 10 to 50 listings per item (and data-center fallback depth to 20) so HQ listings are no longer hidden behind 10 cheaper NQ listings (UniversalisClient.cs, UniversalisPriceProvider.cs).
+- Fixed AllaganMarket settings path lookup to check `<pluginConfigs>/AllaganMarket.json` before falling back to `<pluginConfigs>/AllaganMarket/AllaganMarket.json`, so custom update periods and undercut settings are applied (AutoMarket/AllaganFlags.cs, MarketAutomation.cs).
+- Fixed an AutoRetainer IPC load-order race by subscribing to Dalamud IPC channels unconditionally at startup and checking whether AutoRetainer is loaded at call time, so loading before AutoRetainer no longer disables postprocess integration for the session (AutoRetainerIPC.cs).
+- Fixed LIFO task insertion order during per-retainer planning so category routing moves execute before pulls and listings instead of running afterwards, and replaced blocking `Thread.Sleep` loops during market withdrawals with non-blocking task retry steps (MarketAutomation.cs, AutoMarket/AutoMarketService.cs).
+- Wired the retainer-list Auto Market overlay button to honor the "Include in 'Auto Market' sweep" setting, and wired the category routing mover switch into the mover with a toggle under Category Routing (MarketAutomation.cs, AutoMarket/AutoMarketService.cs, Windows/ConfigWindow.cs).
+### Notes
+- Untried build: verified against offline harnesses only, not yet tested in-game.
+- Testing channel only; the production channel is unchanged.
+
+## v0.2.8.33 (2026-12-29) [testing]
 - Fixed: Installed Plugins testing opt-in now works (packaged manifest carries RepoUrl).
 
 ## v0.2.8.32 (2026-12-29)
